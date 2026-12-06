@@ -7,9 +7,14 @@ import shutil
 import subprocess
 import time
 
+from . import conf
+
 BIN = "fail2ban-client"
 JAIL_LOCAL = "/etc/fail2ban/jail.local"
-LIMITS = {"maxretry": (1, 1000), "findtime": (10, 2592000), "bantime": (10, 2592000)}
+# bantime -1 means "ban forever"; 3153600000 s = 100 years.
+LIMITS = {"maxretry": (1, 1000), "findtime": (10, 2592000),
+          "bantime": (10, 3153600000)}
+MAX_IPS = 5000
 CACHE_TTL = 6
 _cache = {"ts": 0.0, "data": None}
 
@@ -65,9 +70,10 @@ def _jail_detail(name):
     m = re.search(r"Total banned:\s*(\d+)", out)
     if m:
         item["total"] = int(m.group(1))
-    m = re.search(r"Banned IP list:\s*(.*)", out)
-    if m and m.group(1).strip():
-        item["ips"] = m.group(1).split()[:50]
+    idx = out.find("Banned IP list:")
+    if idx >= 0:
+        # the list can wrap over long output; take everything after the label
+        item["ips"] = out[idx + len("Banned IP list:"):].split()[:MAX_IPS]
     item["filter"] = _get(name, "filter") or name
     item["logpath"] = _get(name, "logpath")
     item["journalmatch"] = _get(name, "journalmatch")
@@ -221,6 +227,7 @@ def save_jail(name, values):
     """Edit maxretry/findtime/bantime in jail.local and reload, leaving the rest alone."""
     if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", name or ""):
         raise ValueError("jail 名称不合法")
+    label = {"maxretry": "最大重试次数", "findtime": "检测窗口", "bantime": "封禁时长"}
     clean = {}
     for key, (lo, hi) in LIMITS.items():
         if key not in values:
@@ -228,9 +235,14 @@ def save_jail(name, values):
         try:
             v = int(str(values[key]).strip())
         except ValueError:
-            raise ValueError("%s 必须是整数" % key)
+            raise ValueError("%s必须是整数" % label.get(key, key))
+        if key == "bantime" and v == -1:      # -1 = permanent ban
+            clean[key] = v
+            continue
         if not lo <= v <= hi:
-            raise ValueError("%s 超出范围 %d-%d" % (key, lo, hi))
+            if key == "bantime":
+                raise ValueError("封禁时长超出范围 %d-%d 秒（-1 表示永久）" % (lo, hi))
+            raise ValueError("%s超出范围 %d-%d" % (label.get(key, key), lo, hi))
         clean[key] = v
     if not clean:
         raise ValueError("没有需要修改的字段")

@@ -71,6 +71,8 @@ def overview(ctx):
 
 @web.route("GET", r"/api/metrics")
 def metrics(ctx):
+    if ctx.get("live") in ("1", "true"):
+        return {"hours": 0, "rows": sysinfo.SYS.live_rows()}
     hours = ctx.get("hours", "6")
     try:
         hours = max(1, min(int(hours), 168))

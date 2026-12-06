@@ -12,6 +12,7 @@ import random
 import shutil
 import threading
 import time
+from collections import deque
 
 from . import conf, db
 
@@ -209,6 +210,8 @@ class SysInfo:
         self.started_at = int(time.time())
         self._last_metric = 0
         self.ncpu = os.cpu_count() or 1
+        # second-level ring for the live chart: 180 x 2s = 6 minutes
+        self.live = deque(maxlen=180)
 
     # ---------------- sampling ----------------
     def start(self):
@@ -232,19 +235,21 @@ class SysInfo:
         else:
             snap = self._real_sample(now)
         ov = self._build_overview(snap)
+        row = {
+            "ts": int(now), "cpu": snap["cpu"]["percent"],
+            "mem": snap["mem"]["percent"],
+            "disk_pct": (snap["disks"][0]["percent"] if snap["disks"] else 0),
+            "net_rx": snap["net"]["rx_rate"], "net_tx": snap["net"]["tx_rate"],
+            "io_r": snap["io"]["r_rate"], "io_w": snap["io"]["w_rate"],
+            "load1": snap["load"][0],
+        }
         with self.lock:
             self.snap = snap
             self.ov = ov
+            self.live.append(row)
         if now - self._last_metric >= 60:
             self._last_metric = now
-            db.add_metric({
-                "ts": int(now), "cpu": snap["cpu"]["percent"],
-                "mem": snap["mem"]["percent"],
-                "disk_pct": (snap["disks"][0]["percent"] if snap["disks"] else 0),
-                "net_rx": snap["net"]["rx_rate"], "net_tx": snap["net"]["tx_rate"],
-                "io_r": snap["io"]["r_rate"], "io_w": snap["io"]["w_rate"],
-                "load1": snap["load"][0],
-            })
+            db.add_metric(row)
         return snap
 
     def _build_overview(self, snap):
@@ -448,6 +453,10 @@ class SysInfo:
             rows = [r for r in rows if ql in r["name"] or ql in r["cmd"]]
         rows.sort(key=lambda x: x["cpu"] if sort == "cpu" else x["rss"], reverse=True)
         return {"total": len(rows), "rows": rows[:limit]}
+
+    def live_rows(self):
+        with self.lock:
+            return list(self.live)
 
     def history(self, hours=6):
         since = int(time.time()) - int(hours) * 3600

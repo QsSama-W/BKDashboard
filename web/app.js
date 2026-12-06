@@ -27,6 +27,19 @@
   }
   function rate(n) { return bytes(n) + "/s"; }
   function pct(v) { return num(v, 1) + "%"; }
+  var AUTH_LABEL = { publickey: "公钥", password: "密码", "keyboard-interactive": "键盘交互", hostbased: "主机认证" };
+  function authLabel(m) {
+    var s = String(m || "");
+    return AUTH_LABEL[s.toLowerCase()] || s;
+  }
+  var PROC_STATE = { R: "运行", S: "睡眠", D: "等待", T: "停止", Z: "僵尸", I: "空闲", X: "退出", W: "换入" };
+  function procState(s) {
+    s = String(s || "");
+    return PROC_STATE[s.charAt(0).toUpperCase()] || s;
+  }
+  var SVC_STATE = { active: "运行中", inactive: "未运行", failed: "启动失败", activating: "启动中",
+    deactivating: "停止中", reloading: "重载中", unknown: "未知" };
+  function svcState(s) { return SVC_STATE[s] || s || "未知"; }
   function dt(ts) {
     if (!ts) return "-";
     var d = new Date(ts * 1000), p = function (x) { return x < 10 ? "0" + x : x; };
@@ -265,7 +278,7 @@
   var NAV = [
     ["运行", [["dashboard", "概览", "dash"], ["monitor", "监控", "pulse"], ["procs", "进程", "list"], ["net", "网络", "globe"]]],
     ["运维", [["files", "文件", "folder"], ["cron", "计划任务", "clock"], ["logs", "日志", "doc"], ["ssh", "SSH 记录", "key"]]],
-    ["安全", [["f2b", "fail2ban", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
+    ["安全", [["f2b", "防爆破", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
     ["系统", [["mods", "插件", "plug"], ["settings", "设置", "gear"]]]
   ];
 
@@ -460,8 +473,8 @@
     }).join("");
 
     var diskRows = disks.map(function (k) {
-      return "<tr><td class='mono'>" + esc(k.mount) + "</td><td class='dim'>" + esc(k.fstype) + "</td><td class='num'>" +
-        bytes(k.used) + " / " + bytes(k.total) + "</td><td class='num'>" + pct(k.percent) + "</td></tr>";
+      return "<tr><td class='mono'>" + esc(k.mount) + "</td><td class='dim'>" + esc(k.fstype) + "</td><td class='right num nowrap'>" +
+        bytes(k.used) + " / " + bytes(k.total) + "</td><td class='right num nowrap'>" + pct(k.percent) + "</td></tr>";
     }).join("");
 
     var ssh = d.ssh || { items: [] };
@@ -494,25 +507,37 @@
           "<dt>运行时间</dt><dd>" + uptime(host.uptime) + "</dd>" +
           "<dt>内存</dt><dd>" + bytes(m.used) + " / " + bytes(m.total) + (m.swap_total ? " · 交换 " + bytes(m.swap_used) + " / " + bytes(m.swap_total) : "") + "</dd>" +
           "<dt>已建立连接</dt><dd>" + num((d.conn || {}).established, 0) + " · 监听 " + num((d.conn || {}).listen, 0) + "</dd>" +
-          "<dt>fail2ban</dt><dd>" + esc(d.f2b || "-") + "</dd></dl></div>" +
+          "<dt>防爆破</dt><dd>" + esc(d.f2b || "-") + "</dd></dl></div>" +
       "</div>";
   }
 
+  var MON_RANGES = [["live", "实时"], ["1", "1 小时"], ["6", "6 小时"], ["24", "24 小时"], ["168", "7 天"]];
+  function monUrl(h) { return h === "live" ? "metrics?live=1" : "metrics?hours=" + h; }
+
   PAGES.monitor = {
-    title: "监控", timer: 30000,
+    // one interval for every range; refresh() throttles the history views itself
+    title: "监控", timer: 1000,
     render: function () {
-      return Promise.all([api("metrics?hours=6"), api("metrics?hours=24")]).then(function (r) {
-        state.metrics = { "6": r[0].rows, "24": r[1].rows };
-        return monitorHtml("6");
+      var h = state.monRange || "live";
+      state.monRange = h;
+      return api(monUrl(h)).then(function (r) {
+        state.metrics = {};
+        state.metrics[h] = r.rows;
+        return monitorHtml(h);
       });
     },
     refresh: function (tok) {
-      var h = state.monRange || "6";
-      api("metrics?hours=" + h, { idle: true }).then(function (r) {
-        if (tok !== state.token) return;
+      // nothing polls while the tab is hidden or another page is open
+      if (document.hidden || state.page !== "monitor") return;
+      var h = state.monRange || "live", now = Date.now();
+      // history is sampled once a minute; polling it every second just burns memory
+      if (h !== "live" && now - (state.monLast || 0) < 30000) return;
+      state.monLast = now;
+      api(monUrl(h), { idle: true }).then(function (r) {
+        if (tok !== state.token || state.page !== "monitor" || state.monRange !== h) return;
         state.metrics[h] = r.rows;
         var box = $("#charts");
-        if (box) box.innerHTML = chartsInner(r.rows);
+        if (box) box.innerHTML = chartsInner(r.rows, h === "live");
       }).catch(function () {});
     },
     after: function () { bindRange(); }
@@ -521,10 +546,10 @@
   function monitorHtml(range) {
     state.monRange = range;
     return '<div class="toolbar"><div class="seg" id="range-seg">' +
-      ["1", "6", "24", "168"].map(function (h) {
-        return '<button data-h="' + h + '" class="' + (h === range ? "on" : "") + '">' + (h === "168" ? "7 天" : h + " 小时") + "</button>";
+      MON_RANGES.map(function (x) {
+        return '<button data-h="' + x[0] + '" class="' + (x[0] === range ? "on" : "") + '">' + x[1] + "</button>";
       }).join("") + "</div></div>" +
-      '<div class="charts" id="charts">' + chartsInner(state.metrics[range] || []) + "</div>";
+      '<div class="charts" id="charts">' + chartsInner(state.metrics[range] || [], range === "live") + "</div>";
   }
   function bindRange() {
     var seg = $("#range-seg");
@@ -532,16 +557,21 @@
     seg.onclick = function (e) {
       var b = e.target.closest("button"); if (!b) return;
       var h = b.getAttribute("data-h");
+      if (h === state.monRange) return;
       $$("#range-seg button").forEach(function (x) { x.classList.toggle("on", x === b); });
       state.monRange = h;
-      api("metrics?hours=" + h).then(function (r) {
+      state.monLast = Date.now();
+      var box = $("#charts");
+      if (box) box.innerHTML = '<div class="empty">读取中…</div>';
+      api(monUrl(h)).then(function (r) {
+        if (state.monRange !== h) return;
         state.metrics[h] = r.rows;
-        $("#charts").innerHTML = chartsInner(r.rows);
+        if (box) box.innerHTML = chartsInner(r.rows, h === "live");
       }).catch(fail);
     };
   }
-  function chartsInner(rows) {
-    if (!rows || !rows.length) return '<div class="empty">暂无采样数据，约 1 分钟后生成</div>';
+  function chartsInner(rows, live) {
+    if (!rows || !rows.length) return '<div class="empty">' + (live ? "正在采样…" : "暂无采样数据，约 1 分钟后生成") + "</div>";
     return '<div class="card"><h3>CPU</h3>' + chartSVG(rows, [{ key: "cpu", color: "var(--accent)", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
       '<div class="card"><h3>内存</h3>' + chartSVG(rows, [{ key: "mem", color: "#8b5cf6", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
       '<div class="card"><h3>网络</h3>' + chartSVG(rows, [{ key: "net_rx", color: "#0ea5e9", label: "入" }, { key: "net_tx", color: "#f59e0b", label: "出" }], { fmt: rate }) + "</div>" +
@@ -603,7 +633,7 @@
         "<td class='mono nowrap' title='" + esc(p.name) + "'>" + esc(p.name) + "</td>" +
         "<td class='mono dim'>" + esc(p.user) + "</td>" +
         "<td class='right num nowrap " + (p.cpu > 50 ? "warn" : "") + "'>" + num(p.cpu, 1) + "%</td>" +
-        "<td class='right num nowrap'>" + bytes(p.rss) + "</td><td class='mono dim'>" + esc(p.state) + "</td>" +
+        "<td class='right num nowrap'>" + bytes(p.rss) + "</td><td class='mono dim'>" + esc(procState(p.state)) + "</td>" +
         "<td class='mono' style='max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(p.cmd) + "'>" + esc(p.cmd) + "</td>" +
         "<td class='actions'><button class='btn sm ghost' data-kill='" + p.pid + "' data-name='" + esc(p.name) + "'>结束</button></td></tr>";
     }).join("") || "<tr><td colspan='8' class='empty'>无匹配进程</td></tr>";
@@ -655,16 +685,17 @@
     var parts = String(path).split("/").filter(Boolean);
     var acc = "";
     var html = '<div class="crumbs"><button data-go="/">/</button>';
-    parts.forEach(function (p) {
+    parts.forEach(function (p, i) {
       acc += "/" + p;
-      html += "<span>" + (acc === path ? "" : "") + "</span><button data-go='" + esc(acc) + "'>" + esc(p) + "</button>";
+      // root button already is the leading slash; every deeper level needs its own
+      html += (i ? '<span class="crumb-sep">/</span>' : "") + "<button data-go='" + esc(acc) + "'>" + esc(p) + "</button>";
     });
     return html + "</div>";
   }
   function filesHtml(d) {
     var rows = (d.entries || []).map(function (e) {
       var nm = e.dir ? "<a href='#' class='dir' data-dir='" + esc(e.path) + "'>" + esc(e.name) + "/</a>" : "<a href='#' data-file='" + esc(e.path) + "'>" + esc(e.name) + "</a>";
-      return "<tr><td>" + nm + (e.link ? " <span class='chip'>link</span>" : "") + "</td>" +
+      return "<tr><td>" + nm + (e.link ? " <span class='chip'>链接</span>" : "") + "</td>" +
         "<td class='right num'>" + (e.dir ? "-" : bytes(e.size)) + "</td>" +
         "<td class='mono dim'>" + e.mode + "</td><td class='mono dim'>" + esc(e.user) + "</td>" +
         "<td class='dim nowrap'>" + dt(e.mtime) + "</td>" +
@@ -799,7 +830,7 @@
         var files = (d.files || []).map(function (f) {
           return "<tr><td class='mono'>" + esc(f.path) + "</td><td class='right num dim'>" + bytes(f.size) + "</td><td class='dim nowrap'>" + dt(f.mtime) + "</td></tr>";
         }).join("") || "<tr><td colspan='3' class='empty'>无 /etc/cron.d 文件</td></tr>";
-        var st = { active: "运行中", inactive: "未运行", failed: "启动失败" }[d.service.state] || d.service.state;
+        var st = svcState(d.service.state);
         return '<div class="toolbar"><span class="dim">' + esc(d.service.name) + " · " + esc(st) +
           '</span><span class="spacer"></span><button class="btn primary" id="cron-save">保存</button></div>' +
           '<div class="card" style="padding:0"><textarea id="cron-text" spellcheck="false" placeholder="分 时 日 月 周 命令" ' +
@@ -863,7 +894,7 @@
         var rows = (d.items || []).map(function (it) {
           return "<tr><td><span class='chip " + (it.ok ? "ok" : "bad") + "'>" + (it.ok ? "成功" : "失败") + "</span></td>" +
             "<td class='mono'>" + esc(it.user) + "</td><td class='mono'>" + esc(it.ip) + "</td>" +
-            "<td class='mono dim'>" + esc(it.method || "") + "</td><td class='dim nowrap'>" + esc(it.time || "") + "</td></tr>";
+            "<td class='mono dim'>" + esc(authLabel(it.method)) + "</td><td class='dim nowrap'>" + esc(it.time || "") + "</td></tr>";
         }).join("") || "<tr><td colspan='5' class='empty'>未找到认证日志（可能只有 journald 记录）</td></tr>";
         var ips = (d.top_failed_ips || []).map(function (x) {
           return "<span class='badge mono'>" + esc(x.ip) + " <b>" + x.count + "</b></span>";
@@ -879,7 +910,7 @@
           '<div class="card flush" data-span="3"><div class="card-head"><h3>记录</h3></div>' +
           '<div class="tbl-wrap" style="max-height:calc(100vh - 330px)"><table class="tbl"><thead><tr><th>结果</th><th>用户</th><th>来源</th><th>方式</th><th>时间</th></tr></thead><tbody>' + rows + "</tbody></table></div></div>" +
           '<div class="card"><h3>失败来源 TOP</h3><div class="pill-row">' + ips + "</div></div>" +
-          (fb ? '<div class="card" data-span="4"><h3>last 输出</h3><ul class="list-plain">' + fb + "</ul></div>" : "") +
+          (fb ? '<div class="card" data-span="4"><h3>最近登录（last）</h3><ul class="list-plain">' + fb + "</ul></div>" : "") +
           "</div>";
       });
     }
@@ -899,15 +930,27 @@
     var name = btn.getAttribute("data-edit");
     var mv = btn.getAttribute("data-maxretry") || "", fv = btn.getAttribute("data-findtime") || "",
         bv = btn.getAttribute("data-bantime") || "";
-    var body = '<div class="form-row"><span>maxretry</span><input id="je-mr" type="number" min="1" max="1000" value="' + esc(mv) + '"></div>' +
-      '<div class="form-row"><span>findtime</span><div class="field-inline"><input id="je-ft" type="number" min="10" value="' + esc(fv) + '"><span class="dim">秒</span></div></div>' +
-      '<div class="form-row"><span>bantime</span><div class="field-inline"><input id="je-bt" type="number" min="10" value="' + esc(bv) + '"><span class="dim">秒</span></div></div>' +
-      '<div class="dim" style="font-size:11.5px;margin-top:6px">写入 /etc/fail2ban/jail.local 后自动 reload，原文件备份到 data/backups/</div>';
+    var presets = [["1 小时", 3600], ["1 天", 86400], ["7 天", 604800], ["30 天", 2592000],
+      ["1 年", 31536000], ["永久", -1]];
+    var body = '<div class="form-row"><span>最大重试次数</span><div class="field-inline"><input id="je-mr" type="number" min="1" max="1000" value="' + esc(mv) + '" style="width:150px"><span class="dim">次</span></div></div>' +
+      '<div class="form-row"><span>检测窗口</span><div class="field-inline"><input id="je-ft" type="number" min="10" max="2592000" value="' + esc(fv) + '" style="width:150px"><span class="dim">秒</span></div></div>' +
+      '<div class="form-row"><span>封禁时长</span><div class="field-inline"><input id="je-bt" type="number" value="' + esc(bv) + '" style="width:150px">' +
+      '<span class="dim" id="je-bt-prev">' + fmtDur(bv) + "</span></div></div>" +
+      '<div class="pill-row">' + presets.map(function (p) {
+        return '<button class="btn sm ghost" data-bt="' + p[1] + '">' + p[0] + "</button>";
+      }).join("") + "</div>" +
+      '<div class="dim" style="font-size:11.5px;margin-top:8px">封禁时长最长 100 年，填 -1 为永久封禁。写入 /etc/fail2ban/jail.local 后自动重载，原文件备份到 data/backups/。</div>';
     var foot = '<button class="btn" id="je-cancel">取消</button><button class="btn primary" id="je-save">保存</button>';
-    modal("编辑 " + name, body, foot);
+    modal("编辑规则组 " + name, body, foot);
+    var bt = $("#je-bt");
+    var prev = function () { $("#je-bt-prev").textContent = fmtDur(bt.value); };
+    bt.oninput = prev;
+    $$("[data-bt]", $("#modal-body")).forEach(function (b) {
+      b.onclick = function () { bt.value = b.getAttribute("data-bt"); prev(); };
+    });
     $("#je-cancel").onclick = closeModal;
     $("#je-save").onclick = function () {
-      var payload = { name: name, maxretry: $("#je-mr").value, findtime: $("#je-ft").value, bantime: $("#je-bt").value };
+      var payload = { name: name, maxretry: $("#je-mr").value, findtime: $("#je-ft").value, bantime: bt.value };
       api("f2b/jail/save", { method: "POST", body: payload }).then(function (r) {
         toast(r.message || "已保存");
         closeModal();
@@ -1045,7 +1088,7 @@
               var it = db[k] || {};
               return "<tr><td class='mono'>IPv" + k.slice(1) + "</td><td>" +
                 (it.installed ? "<span class='chip ok'>已安装</span>" : "<span class='chip bad'>未安装</span>") +
-                "</td><td class='num'>" + (it.installed ? bytes(it.size) : "-") + "</td></tr>";
+                "</td><td class='right num'>" + (it.installed ? bytes(it.size) : "-") + "</td></tr>";
             }).join("") + "</tbody></table>" +
             '<div class="dim mono" style="font-size:11px;margin-top:8px;word-break:break-all">' + esc((db.v4 || {}).path || "") + "</div>" +
             '<div class="dim" style="font-size:11.5px;margin-top:6px">开源 ip2region 离线库（Apache-2.0），国家 / 省 / 市三级，查询约 0.05 毫秒。库不随面板升级覆盖。</div>' +
@@ -1220,31 +1263,107 @@
   }
 
   /* ---------------- fail2ban ---------------- */
+  var f2bIps = {};                    // jail -> full ban list (thousands is normal)
+
+  function fmtDur(v) {
+    var n = parseInt(v, 10);
+    if (isNaN(n)) return v ? String(v) : "-";
+    if (n < 0) return "永久";
+    if (n < 60) return n + " 秒";
+    if (n < 3600) return Math.round(n / 60) + " 分钟";
+    if (n < 86400) return Math.round(n / 3600) + " 小时";
+    if (n < 31536000) return Math.round(n / 86400) + " 天";
+    return Math.round(n / 31536000) + " 年";
+  }
+  function f2bLogLabel(lp) {
+    return String(lp || "-").replace(/^journal\s+/i, "journald · ");
+  }
+  function f2bChip(jail, ip) {
+    return "<button class='ip mono' data-unban='" + esc(ip) + "' data-jail='" + esc(jail) + "' title='点击解封'>" +
+      "<span>" + esc(ip) + "</span><i>✕</i></button>";
+  }
+  /* A jail can hold thousands of bans, so the list lives in its own modal:
+     fixed-height scroll box, a filter, and 400 chips rendered per batch. */
+  function banModal(name) {
+    var BATCH = 400, q = "", shown = BATCH, list = [];
+    var body = '<div class="toolbar"><input placeholder="搜索 IP" style="width:220px" id="mip-q">' +
+      '<span class="dim" id="mip-n"></span><span class="spacer"></span>' +
+      '<button class="btn sm ghost" id="mip-copy">复制全部</button></div>' +
+      '<div class="ip-grid ip-grid-lg" id="mip-box"></div><div class="ip-more" id="mip-more"></div>';
+    modal("封禁 IP · " + name + "（" + (f2bIps[name] || []).length + "）", body,
+      '<button class="btn" id="mip-close">关闭</button>');
+
+    function paint(reset) {
+      if (reset) shown = BATCH;
+      var all = f2bIps[name] || [];
+      list = q ? all.filter(function (ip) { return ip.toLowerCase().indexOf(q) >= 0; }) : all;
+      var box = $("#mip-box");
+      if (!box) return;
+      box.innerHTML = list.slice(0, shown).map(function (ip) { return f2bChip(name, ip); }).join("") ||
+        "<div class='ip-empty dim'>" + (q ? "没有匹配的 IP" : "当前无封禁 IP") + "</div>";
+      $("#mip-n").textContent = q ? "匹配 " + list.length + " / 共 " + all.length + " 个"
+        : "共 " + list.length + " 个";
+      $("#mip-more").innerHTML = list.length > shown
+        ? "<button class='btn sm ghost' id='mip-more-btn'>再显示 " + Math.min(BATCH, list.length - shown) +
+          " 个（剩余 " + (list.length - shown) + "）</button>"
+        : "";
+    }
+
+    $("#mip-q").oninput = function () { q = this.value.trim().toLowerCase(); paint(true); };
+    $("#mip-copy").onclick = function () {
+      if (!list.length) return toast("没有可复制的 IP", true);
+      copyText(list.join("\n"));
+    };
+    $("#mip-more").onclick = function (e) {
+      if (!e.target.closest("#mip-more-btn")) return;
+      shown += BATCH;
+      paint();
+    };
+    $("#mip-close").onclick = closeModal;
+    $("#modal-body").onclick = function (e) {
+      var u = e.target.closest("[data-unban]");
+      if (!u) return;
+      api("f2b/unban", { method: "POST", body: { jail: name, ip: u.getAttribute("data-unban") } })
+        .then(function () {
+          toast("已解封");
+          return api("f2b/status");
+        }).then(function (d) {
+          var j = (d.jails || []).filter(function (x) { return x.name === name; })[0];
+          if (j) f2bIps[name] = j.ips || [];
+          $("#modal-title").textContent = "封禁 IP · " + name + "（" + (f2bIps[name] || []).length + "）";
+          paint(true);
+          PAGES.f2b.render().then(function (html) { $("#view").innerHTML = html; PAGES.f2b.after(); })
+            .catch(function () {});
+        }).catch(fail);
+    };
+    paint(true);
+  }
+
   PAGES.f2b = {
-    title: "fail2ban",
+    title: "防爆破",
     render: function () {
       return api("f2b/status").then(function (d) {
         if (!d.installed) {
           return '<div class="card"><h3>未安装</h3><div class="dim" style="font-size:12.5px;margin-bottom:12px">fail2ban 未检测到，可一键安装并启动。</div>' +
             '<button class="btn primary" id="f2b-install">安装 fail2ban</button><pre class="log hidden" id="f2b-out" style="margin-top:12px"></pre></div>';
         }
+        f2bIps = {};
+        (d.jails || []).forEach(function (j) { f2bIps[j.name] = j.ips || []; });
         var jails = (d.jails || []).map(function (j) {
-          var ips = (j.ips || []).map(function (ip) {
-            return "<button class='badge mono' data-unban='" + esc(ip) + "' data-jail='" + esc(j.name) + "' title='点击解封'>" + esc(ip) + " ✕</button>";
-          }).join("") || "<span class='dim'>当前无封禁 IP</span>";
-          var cfgline = ['filter <b>' + esc(j.filter || "-") + "</b>",
-            "maxretry <b>" + esc(j.maxretry || "-") + "</b>",
-            "findtime <b>" + esc(j.findtime || "-") + "</b>",
-            "bantime <b>" + esc(j.bantime || "-") + "</b>",
-            "日志 <b>" + esc(j.logpath || "-") + "</b>"].join(" · ");
+          var cfgline = ["过滤器 <b>" + esc(j.filter || "-") + "</b>",
+            "最大重试 <b>" + esc(j.maxretry || "-") + "</b> 次",
+            "检测窗口 <b>" + fmtDur(j.findtime) + "</b>",
+            "封禁时长 <b>" + fmtDur(j.bantime) + "</b>",
+            "日志 <b>" + esc(f2bLogLabel(j.logpath)) + "</b>"].join(" · ");
           var dead = (j.monitored === false) ? " <span class='chip bad'>未监控日志</span>" : "";
           return '<div class="card" style="margin-bottom:12px"><h3>' + esc(j.name) +
             " <span class='chip'>封禁 " + j.banned + " · 累计 " + j.total + "</span>" + dead + "</h3>" +
             '<div class="kv-mini">' + cfgline + "</div>" +
-            "<div class='pill-row'>" + ips + "</div>" +
-            "<div class='toolbar' style='margin-top:10px'><input placeholder='IP' data-ban-ip='" + esc(j.name) + "' style='width:160px'>" +
+            '<div class="toolbar" style="margin-top:10px">' +
+            '<button class="btn sm" data-ips="' + esc(j.name) + '">查看封禁 IP（' + j.banned + "）</button>" +
+            '<span class="spacer"></span>' +
+            "<input placeholder='IP' data-ban-ip='" + esc(j.name) + "' style='width:180px'>" +
             "<button class='btn sm' data-ban='" + esc(j.name) + "'>封禁</button>" +
-            "<span class='spacer'></span>" +
             "<button class='btn sm ghost' data-edit='" + esc(j.name) + "' data-maxretry='" + esc(j.maxretry || "") +
             "' data-findtime='" + esc(j.findtime || "") + "' data-bantime='" + esc(j.bantime || "") + "'>编辑规则</button>" +
             "</div></div>";
@@ -1258,10 +1377,10 @@
           (d.running ? "" : '<button class="btn sm primary" id="f2b-restart2">启动服务</button>') + "</div>" : "";
         return '<div class="grid g-4" style="margin-bottom:12px">' +
           '<div class="card stat"><div class="label"><span>服务</span></div><div class="v" style="font-size:17px">' + (d.running ? "<span class='ok'>运行中</span>" : "<span class='bad'>已停止</span>") + "</div></div>" +
-          '<div class="card stat"><div class="label"><span>Jail 数</span></div><div class="v">' + (d.jails || []).length + "</div></div>" +
+          '<div class="card stat"><div class="label"><span>规则组</span></div><div class="v">' + (d.jails || []).length + "</div></div>" +
           '<div class="card stat"><div class="label"><span>封禁总数</span></div><div class="v">' + (d.jails || []).reduce(function (a, j) { return a + j.banned; }, 0) + "</div></div>" +
           '<div class="card stat"><div class="label"><span>操作</span></div><div style="margin-top:8px"><button class="btn sm" id="f2b-restart">重启服务</button></div></div></div>' +
-          err + (jails || '<div class="empty">未配置任何 jail：在 /etc/fail2ban/jail.local 添加 [sshd] enabled = true 后重启服务</div>') +
+          err + (jails || '<div class="empty">未配置任何规则组：在 /etc/fail2ban/jail.local 添加 [sshd] enabled = true 后重启服务</div>') +
           '<div class="card flush" style="margin-top:12px"><div class="card-head"><h3>规则文件</h3></div>' +
           '<table class="tbl"><thead><tr><th>路径</th><th class="right">大小</th><th>修改时间</th><th></th></tr></thead><tbody>' + files + "</tbody></table></div>";
       });
@@ -1276,7 +1395,10 @@
       };
       var rs = $("#f2b-restart") || $("#f2b-restart2");
       if (rs) rs.onclick = function () { api("f2b/restart", { method: "POST", body: {} }).then(function () { toast("已重启"); setPage("f2b"); }).catch(fail); };
+      $("#view").oninput = null;
       $("#view").onclick = function (e) {
+        var im = e.target.closest("[data-ips]");
+        if (im) { banModal(im.getAttribute("data-ips")); return; }
         var v = e.target.closest("[data-view]");
         if (v) {
           var path = v.getAttribute("data-view");
@@ -1289,15 +1411,10 @@
         }
         var ed = e.target.closest("[data-edit]");
         if (ed) { jailEditor(ed); return; }
-        var u = e.target.closest("[data-unban]");
-        if (u) {
-          api("f2b/unban", { method: "POST", body: { jail: u.getAttribute("data-jail"), ip: u.getAttribute("data-unban") } })
-            .then(function () { toast("已解封"); setPage("f2b"); }).catch(fail);
-          return;
-        }
         var b = e.target.closest("[data-ban]");
         if (b) {
-          var inp = $("[data-ban-ip]", $("#view"));
+          var card = b.closest(".card");
+          var inp = card ? $("[data-ban-ip]", card) : null;
           var ip = inp ? inp.value.trim() : "";
           if (!ip) return toast("请输入 IP", true);
           api("f2b/ban", { method: "POST", body: { jail: b.getAttribute("data-ban"), ip: ip } })
@@ -1450,7 +1567,7 @@
         "<td class='dim'>" + esc(m.desc || "") + "</td>" +
         "<td>" + (m.ui ? '<span class="chip ok">有页面</span>' : '<span class="dim">仅接口</span>') + "</td>" +
         "<td>" + st + "</td>" +
-        "<td class='num'>" + bytes(m.size || 0) + "</td>" +
+        "<td class='right num'>" + bytes(m.size || 0) + "</td>" +
         "<td><div class='actions'>" +
           (m.enabled
             ? "<button class='btn sm' data-mtoggle='" + esc(m.slug) + "' data-on='0'>停用</button>"
@@ -1581,7 +1698,7 @@
           "<th>标识</th><th>版本</th><th>说明</th><th class='right'>大小</th><th>操作</th></tr></thead><tbody>" +
           d.rows.map(function (r) {
             return "<tr><td class='mono'>" + esc(r.name) + "</td><td>" + esc(r.version) + "</td>" +
-              "<td class='dim'>" + esc(r.desc) + "</td><td class='num'>" + bytes(r.size) + "</td>" +
+              "<td class='dim'>" + esc(r.desc) + "</td><td class='right num'>" + bytes(r.size) + "</td>" +
               "<td>" + (r.installed ? '<span class="chip ok">已安装</span>' :
                 (r.sha256 ? "<button class='btn sm' data-minstall='" + esc(r.name) + "' data-url='" + esc(r.url) +
                  "' data-sha='" + esc(r.sha256) + "'>安装</button>" : '<span class="chip bad">缺 sha256</span>')) +
