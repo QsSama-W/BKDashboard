@@ -1,0 +1,20 @@
+[Unit]
+Description=BKDashboard lightweight server panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/bkdashboard
+Environment=BKDASHBOARD_HOME=/opt/bkdashboard
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env python3 /opt/bkdashboard/bkdashboard/main.py serve
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+LimitNOFILE=8192
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

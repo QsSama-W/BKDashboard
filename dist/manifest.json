@@ -1,0 +1,8 @@
+{
+  "version": "2.0.26",
+  "date": "2026-12-06T12:34:29Z",
+  "url": "https://raw.githubusercontent.com/QsSama-W/BKDashboard/main/dist/bkdashboard-2.0.26.tar.gz",
+  "sha256": "54388ddd5a489ff61f3602159940d9c0ef24b9a1a8fba0a1a3563ed215719c78",
+  "size": 212190,
+  "notes": "2.0.26: personal location scrubbed from all docs/examples and packed artifacts; rebuild as a clean release"
+}

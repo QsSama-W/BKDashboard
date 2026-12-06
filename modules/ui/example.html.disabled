@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- 示例模块页面：去掉 .disabled 后缀 + 同时启用 example.py 后生效。
+     页面由面板同源提供（/api/modules/example/page），可直接 fetch 面板接口。 -->
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --fg:#1f2733; --bg:#fff; --dim:#68727f; --line:#e3e7ee; --accent:#2f6feb; }
+  html[data-theme="dark"] { --fg:#e6edf6; --bg:#12161d; --dim:#8d99a8; --line:#252c38; --accent:#6f9bff; }
+  @media (prefers-color-scheme: dark) {
+    html[data-theme="auto"] { --fg:#e6edf6; --bg:#12161d; --dim:#8d99a8; --line:#252c38; --accent:#6f9bff; }
+  }
+  body { margin:0; padding:18px; background:var(--bg); color:var(--fg);
+         font:13px/1.6 -apple-system,"Segoe UI","PingFang SC",sans-serif; }
+  h2 { font-size:14px; font-weight:600; margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .bar { height:6px; border-radius:3px; background:var(--line); overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--accent); }
+</style>
+</head>
+<body>
+<h2>示例模块</h2>
+<p id="meta" style="color:var(--dim);margin:0 0 12px">加载中…</p>
+<table>
+  <thead><tr><th>挂载点</th><th>已用</th><th>可用</th><th>使用率</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="4" style="color:var(--dim)">—</td></tr></tbody>
+</table>
+<script>
+  var BASE = location.pathname.replace(/api\/modules\/.*$/, "");
+  function get(path) {
+    return fetch(BASE + "api/" + path, { headers: { "X-BK": "1" }, credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || "请求失败"); return j.data; });
+  }
+  function gb(n) { return (n / 1073741824).toFixed(1) + " G"; }
+  Promise.all([get("x-example/ping"), get("x-example/disks")]).then(function (r) {
+    document.getElementById("meta").textContent =
+      "接口连通 · 面板安装于 " + new Date(r[0].installed_at * 1000).toLocaleDateString();
+    document.getElementById("rows").innerHTML = r[1].rows.map(function (x) {
+      return "<tr><td class='mono'>" + x.mount + "</td><td>" + gb(x.used) + "</td><td>" +
+        gb(x.free) + "</td><td><div class='bar'><i style='width:" + x.percent + "%'></i></div>" +
+        "<span class='mono' style='font-size:11px'>" + x.percent + "%</span></td></tr>";
+    }).join("");
+  }).catch(function (e) {
+    document.getElementById("meta").textContent = e.message;
+  });
+</script>
+</body>
+</html>

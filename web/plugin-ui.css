@@ -1,0 +1,262 @@
+/* Panel UI kit injected into every plugin page.
+ *
+ * Plugin pages are self contained HTML in an iframe, and most of them ship
+ * their own look. This file makes them look like the panel instead: the same
+ * colour variables, the same controls, the same scrollbars.
+ *
+ * It only defines what a plugin is likely to use — variables, base controls,
+ * scrollbars and the handful of shared class names (.card .chip .mono .dim
+ * .ok .bad .warn .btn). Layout rules stay with the plugin, so a plugin's own
+ * grid or spacing is never overridden.
+ *
+ * Loaded last (after the plugin's own <style>), so it wins where both define
+ * the same thing.
+ */
+
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #f7f8fa;
+  --line: #e3e6ea;
+  --line-strong: #d3d8e0;
+  --fg: #1b1f24;
+  --dim: #6b7280;
+  --dim-2: #9aa3af;
+  --accent: #2f6feb;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(47, 111, 235, .10);
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --shadow: 0 8px 24px rgba(16, 24, 40, .10);
+  --radius: 12px;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+
+html[data-theme="dark"] {
+  --bg: #0c0f13;
+  --panel: #131820;
+  --panel-2: #171e27;
+  --line: #232b36;
+  --line-strong: #2f3947;
+  --fg: #e7ebf1;
+  --dim: #8b95a5;
+  --dim-2: #616b7a;
+  --accent: #4a86f7;
+  --accent-fg: #0a1220;
+  --accent-soft: rgba(74, 134, 247, .14);
+  --ok: #3ecf8e;
+  --warn: #e0a13a;
+  --bad: #f06a6a;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="auto"] {
+    --bg: #0c0f13;
+    --panel: #131820;
+    --panel-2: #171e27;
+    --line: #232b36;
+    --line-strong: #2f3947;
+    --fg: #e7ebf1;
+    --dim: #8b95a5;
+    --dim-2: #616b7a;
+    --accent: #4a86f7;
+    --accent-fg: #0a1220;
+    --accent-soft: rgba(74, 134, 247, .14);
+    --ok: #3ecf8e;
+    --warn: #e0a13a;
+    --bad: #f06a6a;
+    --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  }
+}
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+h3 { color: var(--dim); }
+a { color: var(--accent); }
+.mono, code, pre, textarea { font-family: var(--mono); }
+.dim { color: var(--dim); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+.warn { color: var(--warn); }
+.spacer { flex: 1; }
+
+/* ---------- scrollbars ---------- */
+/* vertical: a thin rounded bar; horizontal: gone (the content still scrolls) */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--line-strong) 55%, transparent) transparent; }
+*::-webkit-scrollbar { width: 6px; height: 0; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 55%, transparent);
+  border-radius: 99px; border: 1px solid transparent; background-clip: content-box;
+  transition: background-color .15s;
+}
+*::-webkit-scrollbar-thumb:hover { background-color: var(--dim-2); background-clip: content-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+/* containers that scroll sideways on purpose hide the bar completely */
+.tbl-wrap, .row, nav { scrollbar-width: none; }
+.tbl-wrap::-webkit-scrollbar, .row::-webkit-scrollbar, nav::-webkit-scrollbar { height: 0; }
+
+/* ---------- buttons ---------- */
+button, .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font: inherit; color: var(--fg); background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 7px 12px; cursor: pointer; white-space: nowrap;
+  transition: border-color .15s, background .15s, color .15s, box-shadow .15s;
+  -webkit-appearance: none; appearance: none;
+}
+button:hover, .btn:hover { border-color: var(--accent); }
+button:active, .btn:active { transform: translateY(.5px); }
+button:focus-visible, .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+button:disabled, .btn:disabled { opacity: .5; cursor: not-allowed; }
+button.primary, .btn.primary {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+}
+button.primary:hover, .btn.primary:hover { filter: brightness(1.08); }
+button.ghost, .btn.ghost { background: transparent; }
+button.sm, .btn.sm { padding: 4px 9px; font-size: 12px; }
+
+/* ---------- text fields ---------- */
+input, select, textarea {
+  width: 100%; font: inherit; color: var(--fg); background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 7px 10px; outline: none;
+  transition: border-color .15s, box-shadow .15s;
+  -webkit-appearance: none; appearance: none;
+}
+input:hover, select:hover, textarea:hover { border-color: var(--dim-2); }
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input::placeholder, textarea::placeholder { color: var(--dim-2); }
+textarea { line-height: 1.6; resize: vertical; }
+
+/* number fields: no native spinner */
+input[type=number] { -moz-appearance: textfield; }
+input[type=number]::-webkit-outer-spin-button,
+input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* ---------- select: our own arrow ---------- */
+select {
+  padding-right: 30px; cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+html[data-theme="dark"] select {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b95a5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+}
+@media (prefers-color-scheme: dark) {
+  html[data-theme="auto"] select {
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b95a5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  }
+}
+select option { background: var(--panel); color: var(--fg); }
+
+/* ---------- checkbox / radio: drawn by us ---------- */
+input[type=checkbox], input[type=radio] {
+  width: 16px; height: 16px; min-width: 16px; flex: 0 0 auto;
+  padding: 0; margin: 0; cursor: pointer;
+  border: 1.5px solid var(--line-strong); background: var(--panel);
+  display: inline-grid; place-content: center;
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+input[type=checkbox] { border-radius: 5px; }
+input[type=radio] { border-radius: 50%; }
+input[type=checkbox]:hover, input[type=radio]:hover { border-color: var(--accent); }
+input[type=checkbox]:checked, input[type=radio]:checked {
+  background: var(--accent); border-color: var(--accent);
+}
+input[type=checkbox]:checked::after {
+  content: "";
+  width: 4px; height: 8px; margin-top: -1px;
+  border: solid var(--accent-fg); border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type=radio]:checked::after {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fg);
+}
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:indeterminate::after {
+  content: ""; width: 8px; height: 2px; background: var(--accent-fg); border: 0; transform: none; margin: 0;
+}
+
+/* ---------- file input: our own button ---------- */
+input[type=file] {
+  padding: 6px; cursor: pointer; font-size: 12.5px;
+}
+input[type=file]::file-selector-button {
+  font: inherit; font-size: 12.5px; color: var(--fg);
+  background: var(--panel-2); border: 1px solid var(--line-strong);
+  border-radius: 6px; padding: 5px 11px; margin-right: 10px; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+input[type=file]::file-selector-button:hover { border-color: var(--accent); }
+input[type=file]::-webkit-file-upload-button {
+  font: inherit; font-size: 12.5px; color: var(--fg);
+  background: var(--panel-2); border: 1px solid var(--line-strong);
+  border-radius: 6px; padding: 5px 11px; margin-right: 10px; cursor: pointer;
+}
+
+/* ---------- range ---------- */
+input[type=range] {
+  height: 6px; padding: 0; border: 0; background: transparent; cursor: pointer;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 99px; background: var(--line-strong);
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px;
+  border-radius: 50%; background: var(--accent); border: 2px solid var(--panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+}
+input[type=range]::-moz-range-track { height: 6px; border-radius: 99px; background: var(--line-strong); }
+input[type=range]::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--panel);
+}
+
+/* ---------- shared pieces plugins already use ---------- */
+.card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 12px 14px; min-width: 0;
+}
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--fg);
+}
+.chip.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); color: var(--ok); }
+.chip.bad { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); color: var(--bad); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { color: var(--dim); font-weight: 500; font-size: 12px; white-space: nowrap; }
+td.num, th.num, th.right, td.right { text-align: right; }
+pre {
+  margin: 0; padding: 10px 12px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px;
+  font-size: 12px; white-space: pre-wrap; word-break: break-all;
+}
+code {
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 5px; font-size: 12px;
+}
+.hint {
+  background: var(--accent-soft); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-bottom: 12px;
+}
+.empty { padding: 22px; text-align: center; color: var(--dim); }

@@ -1,0 +1,39 @@
+"""示例扩展模块（去掉 .disabled 后缀即可加载，重启或点击「重新加载」生效）。
+
+模块契约：
+  NAME  : 显示名称（带页面时用作导航文字）
+  DESC  : 一句话说明
+  MENU  : 导航分组名，缺省「扩展」
+  UI    : 可选页面，相对 modules/ 的路径；约定写在 ui/<本文件名>.html
+  setup(): 注册接口，可调用 bkpanel.web.route
+
+带页面的示例见 modules/ui/example.html.disabled（同样去掉后缀）。
+数据表请用自有前缀（如 mod_example_），升级不会触碰 modules/ 目录。
+完整文档：docs/EXTEND.md
+"""
+
+from bkpanel import db, web
+
+NAME = "示例模块"
+DESC = "演示注册只读接口"
+MENU = "扩展"
+
+
+def setup():
+    @web.route("GET", r"/api/x-example/ping")
+    def ping(ctx):
+        row = db.q1("SELECT value FROM meta WHERE key='installed_at'")
+        return {"pong": True, "installed_at": row["value"] if row else None, "ip": ctx.ip}
+
+    @web.route("GET", r"/api/x-example/disks")
+    def disks(ctx):
+        import shutil
+        out = []
+        for mnt in ("/", "/var"):
+            try:
+                u = shutil.disk_usage(mnt)
+            except OSError:
+                continue
+            out.append({"mount": mnt, "used": u.used, "free": u.free, "total": u.total,
+                        "percent": round(100.0 * u.used / u.total, 1)})
+        return {"rows": out}
