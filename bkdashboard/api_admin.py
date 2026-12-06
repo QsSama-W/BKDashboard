@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from . import __version__, auth, conf, db, modules, term, updater, web
+from . import __version__, about as about_info, auth, conf, db, modules, term, updater, web
 
 
 def _actor():
@@ -185,29 +185,49 @@ def set_timezone(ctx):
     path = os.path.join(TZ_ROOT, zone)
     if zone != "UTC" and not os.path.isfile(path):
         return web.err("时区不存在：%s" % zone, 400)
-    msg = ""
-    if shutil.which("timedatectl"):
-        p = subprocess.run(["timedatectl", "set-timezone", zone], capture_output=True,
-                           text=True, timeout=15)
-        msg = (p.stdout or p.stderr or "").strip()
-        if p.returncode != 0:
-            return web.err("设置失败：%s" % (msg[:200] or "timedatectl 返回非零"), 500)
-    else:
+    # timedatectl needs a running systemd. In containers the binary exists but
+    # fails, which the operator cannot fix - fall back to writing the symlink
+    # ourselves instead of reporting a dead end.
+    msg, err, ok = "", "", False
+    if shutil.which("timedatectl") and os.path.isdir("/run/systemd/system"):
         try:
-            if os.path.islink("/etc/localtime") or os.path.exists("/etc/localtime"):
+            p = subprocess.run(["timedatectl", "set-timezone", zone], capture_output=True,
+                               text=True, timeout=15)
+            msg = (p.stdout or p.stderr or "").strip()
+            ok = p.returncode == 0
+            if not ok:
+                err = msg
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+    if not ok:
+        target = path
+        if not os.path.isfile(target) and zone == "UTC":
+            target = os.path.join(TZ_ROOT, "Etc", "UTC")
+        try:
+            if os.path.lexists("/etc/localtime"):
                 os.remove("/etc/localtime")
-            os.symlink(path, "/etc/localtime")
+            os.symlink(target, "/etc/localtime")
             with open("/etc/timezone", "w", encoding="utf-8") as f:
                 f.write(zone + "\n")
             msg = "已写入 /etc/localtime"
         except OSError as e:
-            return web.err("写入时区失败：%s" % e, 500)
+            return web.err("设置失败：%s" % (err or e), 500)
+
+    # the panel is already running: re-read the zone in this process instead of
+    # restarting the service (a restart killed the response and the session)
+    os.environ["TZ"] = zone
+    try:
+        time.tzset()
+    except Exception:
+        pass
     conf.update(timezone=zone)
     db.log_event(_actor(), "settings", "timezone -> %s" % zone, {"ip": ctx.ip})
-    # env TZ is read at import time in the running process, so restart shortly
-    threading.Timer(1.2, lambda: subprocess.Popen(
-        ["systemctl", "restart", "bkdashboard"]) if shutil.which("systemctl") else None).start()
-    return {"zone": zone, "message": msg, "restart": bool(shutil.which("systemctl"))}
+    return {"zone": zone, "message": msg, "restart": False}
+
+
+@web.route("GET", r"/api/about")
+def about(ctx):
+    return about_info.readme()
 
 
 @web.route("POST", r"/api/service/restart")

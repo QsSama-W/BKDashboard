@@ -111,9 +111,11 @@ def status(force=False):
 
 
 def _status():
+    from . import sshaudit
     if not installed():
         return {"installed": False, "running": False, "jails": [], "service": "absent",
-                "rules": rule_files(), "error": ""}
+                "rules": rule_files(), "error": "", "ssh_ports": sshaudit.ports(),
+                "ssh_listen": sshaudit.listen()}
     running = service_state() == "active"
     jails = []
     rc, out, e = _run(["status"])
@@ -125,6 +127,7 @@ def _status():
     return {
         "installed": True, "running": running, "service": service_state(),
         "jails": detail, "rules": rule_files(),
+        "ssh_ports": sshaudit.ports(), "ssh_listen": sshaudit.listen(),
         "error": "" if rc == 0 else (e or out or "fail2ban-client status 失败（服务未启动？）"),
     }
 
@@ -136,6 +139,42 @@ def service_log(lines=40):
         return p.stdout[-4000:]
     except Exception:
         return ""
+
+
+def diag(jail):
+    """Why a ban may not bite: show the jail action, ignore list, whether the
+    filter rules are actually in the firewall, and the recent ban log lines."""
+    out = {"installed": installed(), "version": "", "actions": "", "ignoreip": "",
+           "rules": {}, "log": "", "error": ""}
+    if not out["installed"]:
+        out["error"] = "fail2ban 未安装"
+        return out
+    rc, ver, _ = _run(["--version"], timeout=6)
+    out["version"] = ver or "未知"
+    out["actions"] = _get(jail, "actions") or "-"
+    out["ignoreip"] = _get(jail, "ignoreip") or "-"
+    for tool, args in (("iptables", ["iptables", "-S"]), ("ip6tables", ["ip6tables", "-S"]),
+                       ("nftables", ["nft", "-a", "list", "ruleset"])):
+        if not shutil.which(args[0]):
+            out["rules"][tool] = -1
+            continue
+        try:
+            p = subprocess.run(args, capture_output=True, text=True, timeout=8)
+            out["rules"][tool] = sum(1 for ln in (p.stdout or "").splitlines() if "f2b" in ln)
+        except Exception:
+            out["rules"][tool] = -1
+    try:
+        p = subprocess.run(["journalctl", "-u", "fail2ban", "-n", "200", "--no-pager",
+                            "-o", "short-iso"], capture_output=True, text=True, timeout=10)
+        keep = []
+        for ln in (p.stdout or "").splitlines():
+            low = ln.lower()
+            if " ban" in low or "unban" in low or "unable" in low or "ignore" in low:
+                keep.append(ln)
+        out["log"] = "\n".join(keep[-30:])
+    except Exception as e:
+        out["error"] = str(e)
+    return out
 
 
 def unban(jail, ip):
@@ -165,30 +204,41 @@ def restart():
 
 
 def ensure_ssh_jail():
-    """Make sure an sshd jail is enabled - with the firewall component gone
-    (2.0.24) this is the panel's only intrusion defense."""
+    """Make sure an sshd jail is enabled and bans the ports sshd actually uses.
+    With the firewall component gone (2.0.24) this is the panel's only intrusion
+    defense; a jail that only covers 22 lets a moved SSH port through untouched."""
+    from . import sshaudit
     if not installed():
         return {"ok": False, "message": "fail2ban 未安装"}
+    ports = sshaudit.ports()
+    port_val = ",".join(str(p) for p in ports)
     existing = ""
     if os.path.isfile(JAIL_LOCAL):
         with open(JAIL_LOCAL, "r", encoding="utf-8", errors="replace") as f:
             existing = f.read()
     if re.search(r"^\s*\[sshd\]", existing, re.M):
-        return {"ok": True, "message": "sshd jail 已存在"}
+        if _norm_ports(_jail_value("sshd", "port")) != ports:
+            _edit_local("sshd", [("port", port_val)])
+            _forget()
+            _run(["reload"], timeout=15)
+            return {"ok": True, "message": "sshd jail 已更新封禁端口为 %s" % port_val}
+        return {"ok": True, "message": "sshd jail 已存在（封禁端口 %s）" % port_val}
     block = ("\n[sshd]\n"
              "enabled = true\n"
+             "port = %s\n"
              "maxretry = 5\n"
              "findtime = 10m\n"
-             "bantime = 1h\n")
+             "bantime = 1h\n" % port_val)
     try:
         os.makedirs(os.path.dirname(JAIL_LOCAL), exist_ok=True)
         with open(JAIL_LOCAL, "a", encoding="utf-8") as f:
             f.write(block)
     except OSError as e:
         return {"ok": False, "message": "jail.local 写入失败：%s" % e}
+    _forget()
     _run(["reload"], timeout=15)
     subprocess.run(["systemctl", "restart", "fail2ban"], capture_output=True, timeout=30)
-    return {"ok": True, "message": "已启用 sshd jail（5 次失败封 1 小时）"}
+    return {"ok": True, "message": "已启用 sshd jail（封禁端口 %s，5 次失败封 1 小时）" % port_val}
 
 
 def install():
@@ -223,6 +273,86 @@ def install():
     return {"ok": True, "message": "\n".join(logs)}
 
 
+def _jail_value(name, key):
+    """Value of key inside the [name] section of jail.local ("" when absent)."""
+    if not os.path.isfile(JAIL_LOCAL):
+        return ""
+    try:
+        with open(JAIL_LOCAL, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    head = ("[%s]" % name).lower()
+    inside = False
+    for ln in lines:
+        st = ln.strip()
+        if st.startswith("[") and st.endswith("]"):
+            inside = st.lower() == head
+            continue
+        if inside:
+            m = re.match(r"^\s*%s\s*=\s*(.*)$" % re.escape(key), ln, re.I)
+            if m:
+                return m.group(1).strip()
+    return ""
+
+
+def _norm_ports(value):
+    """'ssh'/'22'/'22,2222' -> [22] / [22, 2222]."""
+    out = []
+    for part in re.split(r"[,\s]+", (value or "").strip()):
+        if not part:
+            continue
+        if part.lower() == "ssh":
+            out.append(22)
+        elif part.isdigit():
+            out.append(int(part))
+    return sorted(set(out))
+
+
+def _edit_local(name, pairs):
+    """Write key=value pairs into [name] of jail.local, backing the file up first."""
+    lines = []
+    if os.path.isfile(JAIL_LOCAL):
+        with open(JAIL_LOCAL, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        try:
+            os.makedirs(conf.BACKUP_DIR, exist_ok=True)
+            shutil.copy2(JAIL_LOCAL, os.path.join(conf.BACKUP_DIR,
+                                                 "jail.local.%d" % int(time.time())))
+        except Exception:
+            pass
+
+    head = "[%s]" % name
+    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == head.lower()), None)
+    if start is None:
+        body = ["%s = %s" % (k, v) for k, v in pairs]
+        lines = lines + ([""] if lines and lines[-1].strip() else []) + [head] + body
+    else:
+        end = next((j for j in range(start + 1, len(lines))
+                    if lines[j].strip().startswith("[")), len(lines))
+        body = lines[start + 1:end]
+        for key, v in pairs:
+            pat = re.compile(r"^\s*%s\s*=" % re.escape(key), re.I)
+            for j, ln in enumerate(body):
+                if pat.match(ln):
+                    body[j] = "%s = %s" % (key, v)
+                    break
+            else:
+                trailing = 0
+                while body and not body[-1].strip():
+                    body.pop()
+                    trailing += 1
+                body.append("%s = %s" % (key, v))
+                if trailing:
+                    body.append("")
+        lines = lines[:start + 1] + body + lines[end:]
+
+    tmp = JAIL_LOCAL + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, JAIL_LOCAL)
+
+
 def save_jail(name, values):
     """Edit maxretry/findtime/bantime in jail.local and reload, leaving the rest alone."""
     if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", name or ""):
@@ -247,40 +377,7 @@ def save_jail(name, values):
     if not clean:
         raise ValueError("没有需要修改的字段")
 
-    lines = []
-    if os.path.isfile(JAIL_LOCAL):
-        with open(JAIL_LOCAL, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
-        try:
-            import shutil as _sh
-            _sh.copy2(JAIL_LOCAL, os.path.join(conf.BACKUP_DIR,
-                                               "jail.local.%d" % int(time.time())))
-        except Exception:
-            pass
-
-    head = "[%s]" % name
-    start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == head.lower()), None)
-    pairs = ["%s = %d" % (k, v) for k, v in clean.items()]
-    if start is None:
-        lines = lines + ([""] if lines and lines[-1].strip() else []) + [head] + pairs
-    else:
-        end = next((j for j in range(start + 1, len(lines))
-                    if lines[j].strip().startswith("[")), len(lines))
-        body = lines[start + 1:end]
-        for key, v in clean.items():
-            pat = re.compile(r"^\s*%s\s*=" % re.escape(key), re.I)
-            for j, ln in enumerate(body):
-                if pat.match(ln):
-                    body[j] = "%s = %d" % (key, v)
-                    break
-            else:
-                body.append("%s = %d" % (key, v))
-        lines = lines[:start + 1] + body + lines[end:]
-
-    tmp = JAIL_LOCAL + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, JAIL_LOCAL)
+    _edit_local(name, [(k, str(v)) for k, v in clean.items()])
     _forget()
     rc, out, err = _run(["reload"], timeout=25)
     if rc != 0:

@@ -1,8 +1,8 @@
 {
-  "version": "2.0.27",
-  "date": "2026-12-06T13:02:58Z",
-  "url": "https://raw.githubusercontent.com/QsSama-W/BKDashboard/main/dist/bkdashboard-2.0.27.tar.gz",
-  "sha256": "9ce1c3e05915a38228a9ef1cdde80e2f1990d93d4941269021ff4aa18ef0f30a",
-  "size": 215046,
-  "notes": "2.0.27: 防爆破封禁列表移入模态框（滚动/搜索/复制/千级 IP）、封禁时长上限 100 年并支持 -1 永久、监控新增实时 1 秒并默认实时（离页停刷）、界面英文改中文、文件面包屑补分隔符、概览数值列对齐"
+  "version": "2.0.28",
+  "date": "2026-12-06T13:30:46Z",
+  "url": "https://raw.githubusercontent.com/QsSama-W/BKDashboard/main/dist/bkdashboard-2.0.28.tar.gz",
+  "sha256": "186f7a1eec32cebaef79f7963a0d5dee8e333f440deab0567b8395ae936ff82f",
+  "size": 219508,
+  "notes": "2.0.28: 新增关于页（GitHub README Markdown 预览、页脚并入）；Fail2ban 按 sshd 实际端口封禁并显示监听/IPv6 状态；诊断加 fail2ban 版本与防火墙规则；SSH 页显示监听地址；插件仓库列表改为模态框；移除页脚"
 }

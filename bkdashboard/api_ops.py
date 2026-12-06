@@ -1,6 +1,7 @@
 """Operations API: files, cron, logs, fail2ban."""
 
 import os
+import re
 
 from . import conf, cronjob, db, fail2ban as f2b, files, logs, web
 
@@ -143,6 +144,14 @@ def f2b_install(ctx):
     res = f2b.install()
     db.log_event(_actor(), "fail2ban", "install", {"ok": res.get("ok"), "ip": ctx.ip})
     return res
+
+
+@web.route("GET", r"/api/f2b/diag")
+def f2b_diag(ctx):
+    jail = ctx.get("jail", "sshd") or "sshd"
+    if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", jail):
+        return web.err("jail 名称不合法", 400)
+    return f2b.diag(jail)
 
 
 @web.route("POST", r"/api/f2b/unban")

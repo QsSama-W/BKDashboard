@@ -37,6 +37,46 @@ def _rotated():
     return out
 
 
+def ports():
+    """SSH listening ports from sshd_config (+ conf.d drop-ins); 22 when unset."""
+    import glob
+    found = []
+    files = ["/etc/ssh/sshd_config"] + sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf"))
+    for path in files:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.split("#", 1)[0].strip()
+                    m = re.match(r"(?i)^port\s+(\d{1,5})$", line)
+                    if m:
+                        n = int(m.group(1))
+                        if 0 < n <= 65535 and n not in found:
+                            found.append(n)
+        except OSError:
+            continue
+    return sorted(found) or [22]
+
+
+def listen():
+    """What sshd actually listens on: 0.0.0.0:22 and/or [::]:22."""
+    out = []
+    try:
+        p = subprocess.run(["ss", "-H", "-lnpt"], capture_output=True, text=True, timeout=6)
+        for line in (p.stdout or "").splitlines():
+            if "sshd" not in line:
+                continue
+            parts = line.split()
+            if len(parts) < 4 or ":" not in parts[3]:
+                continue
+            addr, _, port = parts[3].rpartition(":")
+            item = {"addr": addr, "port": port}
+            if item not in out:
+                out.append(item)
+    except Exception:
+        pass
+    return out
+
+
 def _tail_lines(path, nbytes=TAIL_BYTES):
     try:
         if path.endswith(".gz"):
@@ -145,6 +185,8 @@ def _summary_uncached(window="7d"):
         "top_failed_ips": [{"ip": k, "count": v} for k, v in top],
         "last_login": last_ok,
         "items": items[:60],
+        "ports": ports(),
+        "listen": listen(),
         "fallback": last_cmd() if not items else [],
         "hint": "" if items else ("未找到 SSH 认证记录：确认 sshd 正在运行；若系统只用 journald，"
                                   "面板会自动读 journalctl，可在终端执行 journalctl -u ssh -n 50 自查"),

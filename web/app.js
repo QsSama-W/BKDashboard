@@ -32,11 +32,6 @@
     var s = String(m || "");
     return AUTH_LABEL[s.toLowerCase()] || s;
   }
-  var PROC_STATE = { R: "运行", S: "睡眠", D: "等待", T: "停止", Z: "僵尸", I: "空闲", X: "退出", W: "换入" };
-  function procState(s) {
-    s = String(s || "");
-    return PROC_STATE[s.charAt(0).toUpperCase()] || s;
-  }
   var SVC_STATE = { active: "运行中", inactive: "未运行", failed: "启动失败", activating: "启动中",
     deactivating: "停止中", reloading: "重载中", unknown: "未知" };
   function svcState(s) { return SVC_STATE[s] || s || "未知"; }
@@ -267,7 +262,8 @@
     out: "M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3",
     refresh: "M21 12a9 9 0 11-3-6.7M21 3v6h-6",
     upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
-    plug: "M9 3v5M15 3v5M6 8h12v4a6 6 0 01-12 0zM12 18v3"
+    plug: "M9 3v5M15 3v5M6 8h12v4a6 6 0 01-12 0zM12 18v3",
+    info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v6M12 7.5v.01"
   };
   function icon(name, cls) {
     return '<svg class="' + (cls || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
@@ -278,8 +274,8 @@
   var NAV = [
     ["运行", [["dashboard", "概览", "dash"], ["monitor", "监控", "pulse"], ["procs", "进程", "list"], ["net", "网络", "globe"]]],
     ["运维", [["files", "文件", "folder"], ["cron", "计划任务", "clock"], ["logs", "日志", "doc"], ["ssh", "SSH 记录", "key"]]],
-    ["安全", [["f2b", "防爆破", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
-    ["系统", [["mods", "插件", "plug"], ["settings", "设置", "gear"]]]
+    ["安全", [["f2b", "Fail2ban", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
+    ["系统", [["mods", "插件", "plug"], ["settings", "设置", "gear"], ["about", "关于", "info"]]]
   ];
 
   function buildNav() {
@@ -507,7 +503,7 @@
           "<dt>运行时间</dt><dd>" + uptime(host.uptime) + "</dd>" +
           "<dt>内存</dt><dd>" + bytes(m.used) + " / " + bytes(m.total) + (m.swap_total ? " · 交换 " + bytes(m.swap_used) + " / " + bytes(m.swap_total) : "") + "</dd>" +
           "<dt>已建立连接</dt><dd>" + num((d.conn || {}).established, 0) + " · 监听 " + num((d.conn || {}).listen, 0) + "</dd>" +
-          "<dt>防爆破</dt><dd>" + esc(d.f2b || "-") + "</dd></dl></div>" +
+          "<dt>Fail2ban</dt><dd>" + esc(d.f2b || "-") + "</dd></dl></div>" +
       "</div>";
   }
 
@@ -633,7 +629,7 @@
         "<td class='mono nowrap' title='" + esc(p.name) + "'>" + esc(p.name) + "</td>" +
         "<td class='mono dim'>" + esc(p.user) + "</td>" +
         "<td class='right num nowrap " + (p.cpu > 50 ? "warn" : "") + "'>" + num(p.cpu, 1) + "%</td>" +
-        "<td class='right num nowrap'>" + bytes(p.rss) + "</td><td class='mono dim'>" + esc(procState(p.state)) + "</td>" +
+        "<td class='right num nowrap'>" + bytes(p.rss) + "</td><td class='mono dim'>" + esc(p.state) + "</td>" +
         "<td class='mono' style='max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(p.cmd) + "'>" + esc(p.cmd) + "</td>" +
         "<td class='actions'><button class='btn sm ghost' data-kill='" + p.pid + "' data-name='" + esc(p.name) + "'>结束</button></td></tr>";
     }).join("") || "<tr><td colspan='8' class='empty'>无匹配进程</td></tr>";
@@ -899,6 +895,10 @@
         var ips = (d.top_failed_ips || []).map(function (x) {
           return "<span class='badge mono'>" + esc(x.ip) + " <b>" + x.count + "</b></span>";
         }).join("") || "<span class='dim'>无</span>";
+        var lis = (d.listen || []).map(function (x) { return String(x.addr || "") + ":" + x.port; });
+        var has6 = (d.listen || []).some(function (x) { return String(x.addr || "").indexOf(":") >= 0; });
+        $("#page-sub").textContent = "sshd 监听 " + (lis.join(" · ") || "未读取到") +
+          (!lis.length || has6 ? "" : " · 未监听 IPv6，v6 不会有登录记录");
         var fb = (d.fallback || []).slice(0, 8).map(function (l) { return "<li class='mono'>" + esc(l) + "</li>"; }).join("");
         return (d.hint ? '<div class="warn-box"><span>' + esc(d.hint) + '</span><span class="spacer"></span></div>' : "") +
           winBar +
@@ -1340,9 +1340,13 @@
   }
 
   PAGES.f2b = {
-    title: "防爆破",
+    title: "Fail2ban",
     render: function () {
       return api("f2b/status").then(function (d) {
+        var l6 = d.ssh_listen || [];
+        var p6 = l6.some(function (x) { return String(x.addr || "").indexOf(":") >= 0; });
+        $("#page-sub").textContent = "sshd 封禁端口 " + ((d.ssh_ports || []).join(", ") || "-") +
+          (!l6.length || p6 ? "" : " · sshd 未监听 IPv6");
         if (!d.installed) {
           return '<div class="card"><h3>未安装</h3><div class="dim" style="font-size:12.5px;margin-bottom:12px">fail2ban 未检测到，可一键安装并启动。</div>' +
             '<button class="btn primary" id="f2b-install">安装 fail2ban</button><pre class="log hidden" id="f2b-out" style="margin-top:12px"></pre></div>';
@@ -1379,7 +1383,7 @@
           '<div class="card stat"><div class="label"><span>服务</span></div><div class="v" style="font-size:17px">' + (d.running ? "<span class='ok'>运行中</span>" : "<span class='bad'>已停止</span>") + "</div></div>" +
           '<div class="card stat"><div class="label"><span>规则组</span></div><div class="v">' + (d.jails || []).length + "</div></div>" +
           '<div class="card stat"><div class="label"><span>封禁总数</span></div><div class="v">' + (d.jails || []).reduce(function (a, j) { return a + j.banned; }, 0) + "</div></div>" +
-          '<div class="card stat"><div class="label"><span>操作</span></div><div style="margin-top:8px"><button class="btn sm" id="f2b-restart">重启服务</button></div></div></div>' +
+          '<div class="card stat"><div class="label"><span>操作</span></div><div class="pill-row" style="margin-top:8px"><button class="btn sm" id="f2b-restart">重启服务</button><button class="btn sm ghost" id="f2b-diag">生效诊断</button></div></div></div>' +
           err + (jails || '<div class="empty">未配置任何规则组：在 /etc/fail2ban/jail.local 添加 [sshd] enabled = true 后重启服务</div>') +
           '<div class="card flush" style="margin-top:12px"><div class="card-head"><h3>规则文件</h3></div>' +
           '<table class="tbl"><thead><tr><th>路径</th><th class="right">大小</th><th>修改时间</th><th></th></tr></thead><tbody>' + files + "</tbody></table></div>";
@@ -1392,6 +1396,26 @@
         api("f2b/install", { method: "POST", body: {} }).then(function (r) {
           toast(r.message || "已安装"); setPage("f2b");
         }).catch(function (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "安装 fail2ban"; });
+      };
+      var dg = $("#f2b-diag");
+      if (dg) dg.onclick = function () {
+        var names = Object.keys(f2bIps);
+        var jail = names.length ? names[0] : "sshd";
+        api("f2b/diag?jail=" + encodeURIComponent(jail)).then(function (d) {
+          var r = d.rules || {};
+          var n = function (v) { return v == null || v < 0 ? "未安装" : v + " 条"; };
+          var body = '<dl class="kv" style="font-size:12px">' +
+            "<dt>规则组</dt><dd class='mono'>" + esc(jail) + "</dd>" +
+            "<dt>fail2ban</dt><dd class='mono'>" + esc(d.version || "-") + "</dd>" +
+            "<dt>封禁动作</dt><dd class='mono'>" + esc(d.actions || "-") + "</dd>" +
+            "<dt>忽略名单</dt><dd class='mono' style='font-size:11px'>" + esc(d.ignoreip || "-") + "</dd>" +
+            "<dt>防火墙规则</dt><dd>iptables " + n(r.iptables) + " · ip6tables " + n(r.ip6tables) +
+            " · nftables " + n(r.nftables) + "</dd></dl>" +
+            '<div class="dim" style="font-size:11.5px;margin-top:10px">忽略名单内的 IP 不会被封；规则数为 0 说明封禁没落到防火墙，继续看下面的日志。</div>' +
+            '<pre class="log" style="max-height:42vh;margin-top:10px">' + esc(d.log || "(无相关日志)") + "</pre>";
+          modal("生效诊断 · " + jail, body, '<button class="btn" data-x="no">关闭</button>');
+          $("#modal-foot").onclick = function (e) { if (e.target.getAttribute("data-x") === "no") closeModal(); };
+        }).catch(fail);
       };
       var rs = $("#f2b-restart") || $("#f2b-restart2");
       if (rs) rs.onclick = function () { api("f2b/restart", { method: "POST", body: {} }).then(function () { toast("已重启"); setPage("f2b"); }).catch(fail); };
@@ -1609,6 +1633,16 @@
       "</div>";
   }
 
+  function installRemote(t) {
+    var nm = t.getAttribute("data-minstall");
+    var url = t.getAttribute("data-url"), sha = t.getAttribute("data-sha");
+    if (!confirm("从仓库安装 " + nm + "？\n\n插件会以 root 权限运行，确认该仓库可信？")) return;
+    t.disabled = true;
+    api("modules/install", { method: "POST", body: { name: nm + ".zip", url: url, sha256: sha } })
+      .then(function () { toast("安装完成"); closeModal(); setPage("mods"); })
+      .catch(function (x) { toast(x.message, true); t.disabled = false; });
+  }
+
   function modsEvents() {
     var up = $("#mods-upload");
     if (up) up.onclick = function () {
@@ -1669,15 +1703,7 @@
         }).catch(function (x) { toast(x.message, true); t.disabled = false; });
         return;
       }
-      if (t.hasAttribute("data-minstall")) {
-        var nm = t.getAttribute("data-minstall");
-        var url = t.getAttribute("data-url"), sha = t.getAttribute("data-sha");
-        if (!confirm("从仓库安装 " + nm + "？\n\n插件会以 root 权限运行，确认该仓库可信？")) return;
-        t.disabled = true;
-        api("modules/install", { method: "POST", body: { name: nm + ".zip", url: url, sha256: sha } })
-          .then(function () { toast("安装完成"); setPage("mods"); })
-          .catch(function (x) { toast(x.message, true); t.disabled = false; });
-      }
+      if (t.hasAttribute("data-minstall")) installRemote(t);
     };
 
     var rs = $("#mods-repo-save");
@@ -1693,8 +1719,10 @@
       $("#mods-remote").innerHTML = '<div class="dim">读取中…</div>';
       api("modules/remote?repo=" + encodeURIComponent(repo)).then(function (d) {
         ld.disabled = false;
-        if (!d.rows.length) { $("#mods-remote").innerHTML = '<div class="dim">仓库里没有可用插件</div>'; return; }
-        $("#mods-remote").innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+        $("#mods-remote").innerHTML = "";
+        if (!d.rows.length) return toast("仓库里没有可用插件", true);
+        var body = '<div class="dim mono" style="font-size:11.5px;margin-bottom:10px;word-break:break-all">' + esc(repo) + "</div>" +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
           "<th>标识</th><th>版本</th><th>说明</th><th class='right'>大小</th><th>操作</th></tr></thead><tbody>" +
           d.rows.map(function (r) {
             return "<tr><td class='mono'>" + esc(r.name) + "</td><td>" + esc(r.version) + "</td>" +
@@ -1704,6 +1732,12 @@
                  "' data-sha='" + esc(r.sha256) + "'>安装</button>" : '<span class="chip bad">缺 sha256</span>')) +
               "</td></tr>";
           }).join("") + "</tbody></table></div>";
+        modal("仓库插件（" + d.rows.length + "）", body, '<button class="btn" data-x="no">关闭</button>');
+        $("#modal-foot").onclick = function (e) { if (e.target.getAttribute("data-x") === "no") closeModal(); };
+        $("#modal-body").onclick = function (e) {
+          var t = e.target.closest("[data-minstall]");
+          if (t) installRemote(t);
+        };
       }).catch(function (e) {
         ld.disabled = false;
         $("#mods-remote").innerHTML = '<div class="bad">' + esc(e.message) + "</div>";
@@ -1778,7 +1812,7 @@
                 esc(z.name) + (z.label ? "（" + esc(z.label) + "）" : "") + "</option>";
             }).join("") + "</select></div>" +
             '<div class="dim" style="font-size:11.5px">当前 ' + esc(tz.current) + " · 面板时间 " + esc(tz.now) + " " + esc(tz.offset) +
-            "；修改后自动重启面板使日志与记录时间对齐</div>" +
+            "；保存后立即生效</div>" +
             '<div class="form-actions"><button class="btn" id="tz-save">保存时区</button></div></div>' +
           "</div></div>" +
           '<div class="split" style="margin-top:12px">' +
@@ -1817,7 +1851,7 @@
       var tzs = $("#tz-save");
       if (tzs) tzs.onclick = function () {
         var z = $("#tz-sel").value;
-        confirmBox("切换时区为 " + z + "？面板会重启一次，几秒后自动恢复。", function () {
+        confirmBox("切换时区为 " + z + "？", function () {
           tzs.disabled = true;
           api("setting/timezone", { method: "POST", body: { zone: z } })
             .then(function (r) { toast("时区已切换：" + r.zone + (r.restart ? "，面板重启中" : "")); })
@@ -1872,6 +1906,126 @@
           api("service/restart", { method: "POST", body: {} }).then(function () { toast("正在重启…"); setTimeout(function () { location.reload(); }, 3500); }).catch(fail);
         });
       };
+    }
+  };
+
+  /* ---------------- about ---------------- */
+  /* A small Markdown subset rendered locally: headings, fenced code, tables,
+     lists, quotes, rules, links/images, bold/italic and inline code. Raw HTML
+     from the README is escaped - it is remote content, not ours. */
+  function inlineMd(text) {
+    var codes = [];
+    var t = String(text || "").replace(/`([^`]+)`/g, function (m, c) {
+      codes.push(c);
+      return "\u0000" + (codes.length - 1) + "\u0000";
+    });
+    var out = esc(t);
+    out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) {
+      if (!/^https?:\/\//i.test(src)) return alt;
+      return '<img alt="' + alt + '" src="' + src + '" loading="lazy" referrerpolicy="no-referrer">';
+    });
+    out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, txt, href) {
+      if (!/^(https?:\/\/|#)/i.test(href)) return txt;
+      var ext = href.charAt(0) === "#" ? "" : ' target="_blank" rel="noopener noreferrer"';
+      return '<a href="' + href + '"' + ext + ">" + txt + "</a>";
+    });
+    out = out.replace(/(^|[^\w"'=<>])(https?:\/\/[^\s<>"'，。；：！？、（）]+)/g, function (m, pre, url) {
+      return pre + '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>";
+    });
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    out = out.replace(/(^|[^*])\*([^*]+)\*/g, "$1<i>$2</i>");
+    out = out.replace(/\u0000(\d+)\u0000/g, function (m, n) { return "<code>" + esc(codes[+n]) + "</code>"; });
+    return out;
+  }
+  function mdTableSep(line) {
+    return /^[\s|:-]+$/.test(line) && line.indexOf("-") >= 0 && line.indexOf("|") >= 0;
+  }
+  function mdCells(line) {
+    return line.trim().replace(/^\||\|$/g, "").split("|").map(function (x) { return x.trim(); });
+  }
+  function mdToHtml(md) {
+    var lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    var out = [], i = 0, list = null, para = [];
+    function flushPara() {
+      if (para.length) { out.push("<p>" + inlineMd(para.join(" ")) + "</p>"); para = []; }
+    }
+    function closeList() { if (list) { out.push("</" + list + ">"); list = null; } }
+    while (i < lines.length) {
+      var ln = lines[i];
+      if (/^```/.test(ln.trim())) {
+        flushPara(); closeList();
+        var lang = ln.trim().slice(3).trim(), buf = [];
+        i++;
+        while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
+        i++;
+        out.push("<pre class='log md-code'>" + (lang ? "<span class='md-lang'>" + esc(lang) + "</span>" : "") +
+          esc(buf.join("\n")) + "</pre>");
+        continue;
+      }
+      if (/^\s*$/.test(ln)) { flushPara(); closeList(); i++; continue; }
+      var h = ln.match(/^(#{1,4})\s+(.*)$/);
+      if (h) {
+        flushPara(); closeList();
+        var lv = h[1].length;
+        out.push("<h" + lv + ">" + inlineMd(h[2]) + "</h" + lv + ">");
+        i++;
+        continue;
+      }
+      if (/^\s*(---|\*\*\*|___)\s*$/.test(ln)) { flushPara(); closeList(); out.push("<hr>"); i++; continue; }
+      if (/^\s*>/.test(ln)) {
+        flushPara(); closeList();
+        var q = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+        out.push("<blockquote>" + inlineMd(q.join(" ")) + "</blockquote>");
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(ln) || /^\s*\d+\.\s+/.test(ln)) {
+        var tag = /^\s*\d+\./.test(ln) ? "ol" : "ul";
+        flushPara();
+        if (list !== tag) { closeList(); out.push("<" + tag + ">"); list = tag; }
+        var item = ln.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
+        i++;
+        out.push("<li>" + inlineMd(item) + "</li>");
+        continue;
+      }
+      if (ln.indexOf("|") >= 0 && i + 1 < lines.length && mdTableSep(lines[i + 1])) {
+        flushPara(); closeList();
+        var head = mdCells(ln), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].indexOf("|") >= 0 && !/^\s*$/.test(lines[i])) {
+          rows.push(mdCells(lines[i]));
+          i++;
+        }
+        out.push("<div class='tbl-wrap'><table class='tbl'><thead><tr>" +
+          head.map(function (c) { return "<th>" + inlineMd(c) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" + rows.map(function (r) {
+            return "<tr>" + r.map(function (c) { return "<td>" + inlineMd(c) + "</td>"; }).join("") + "</tr>";
+          }).join("") + "</tbody></table></div>");
+        continue;
+      }
+      para.push(ln.trim());
+      i++;
+    }
+    flushPara(); closeList();
+    return out.join("");
+  }
+
+  PAGES.about = {
+    title: "关于",
+    render: function () {
+      return api("about").then(function (d) {
+        $("#page-sub").textContent = "v" + d.version;
+        var src = d.source === "github" ? "README 实时读取自 GitHub"
+          : d.source === "local" ? "GitHub 读取失败，显示随包 README" : "README 读取失败";
+        return '<div class="card"><div class="about-name">' +
+          '<a href="' + esc(d.repo) + '" target="_blank" rel="noopener noreferrer">BKDashboard</a>' +
+          '<span class="sep">|</span>' +
+          '<a href="' + esc(d.profile) + '" target="_blank" rel="noopener noreferrer">QsSama-W</a></div>' +
+          '<div class="dim" style="font-size:12px;margin-top:6px">版本 ' + esc(d.version) + " · " + esc(src) + "</div></div>" +
+          '<div class="card md" style="margin-top:12px">' +
+          (d.readme ? mdToHtml(d.readme) : '<div class="empty">README 读取失败，请检查网络后刷新</div>') +
+          "</div>";
+      });
     }
   };
 
