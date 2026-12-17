@@ -138,7 +138,7 @@ def serve():
     if not (cfg.get("user") or {}).get("hash") or not cfg.get("entry"):
         print("面板未初始化，请先执行： bk init", flush=True)
         sys.exit(2)
-    from bkdashboard import api_admin, api_geo, api_ops, api_system  # noqa: F401  (registers API routes)
+    from bkdashboard import api_admin, api_fw, api_geo, api_ops, api_system  # noqa: F401  (registers API routes)
     modules.load_all()
     try:
         from bkdashboard import fail2ban as _f2b
@@ -150,6 +150,14 @@ def serve():
         geo.resume()          # keep an unconfirmed region rule's countdown alive
     except Exception:
         pass
+    try:
+        from bkdashboard import firewall
+        # Fail-open on every start: a takeover confirmed before a restart is
+        # removed here, so a stale rule can never outlive the panel that made it.
+        firewall.on_start()
+        firewall.start_watchdog()
+    except Exception as e:
+        web.write_error_log("firewall init failed: %s" % e)
     sysinfo.SYS.start()
     web.write_error_log("proc-title %s" % title_state)
     web.serve(cfg.get("bind") or "0.0.0.0", int(cfg.get("port")))
@@ -175,6 +183,11 @@ def main(argv=None):
     if cmd == "detect-public":
         r = detect_public()
         print("v4=%s v6=%s public_host=%s" % (r["v4"] or "-", r["v6"] or "-", r["public_host"] or "-"))
+        return
+    if cmd == "fw-guard":
+        # detached safety process started by `bk fw on`
+        from bkdashboard import firewall
+        firewall.cli_guard(argv[1] if len(argv) > 1 else "")
         return
     cli.main(argv)
 

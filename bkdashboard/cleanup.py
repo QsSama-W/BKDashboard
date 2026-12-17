@@ -1,9 +1,9 @@
 """Remove everything the panel left behind.
 
 Used by `bk uninstall` and by the standalone uninstall.sh (which calls in here
-when the code is still present). Files and services only - the panel no longer
-touches the system firewall at all (2.0.24 removed that feature); leftover
-rules from older versions, if any, are the operator's to delete.
+when the code is still present).  Files and services, plus the panel's own
+firewall jump/chain: system policies and any other firewall rules are never
+touched.
 """
 
 import os
@@ -30,11 +30,15 @@ def _has(cmd):
 
 
 def purge_firewall():
-    """The panel never manages the firewall - nothing to purge.
-
-    Kept as an entry point so old callers (uninstall flows) keep working.
-    """
-    return {"skipped": True, "kept": ["防火墙由系统自行管理，面板不触碰"]}
+    """Drop the panel's own chain/jump.  Default policies stay untouched, so
+    uninstall can only ever open access, never close it."""
+    try:
+        from . import firewall
+        res = firewall.on_start()
+        return {"ok": True, "cleared": bool(res.get("cleared")),
+                "kept": ["系统防火墙默认策略与系统自有规则未改动"]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 # ---------------- service / files ----------------

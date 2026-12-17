@@ -441,6 +441,99 @@ def cmd_geo(args=None):
     print("用法: bk geo [status|clear|on|off|allow REGION...|deny REGION...|db]")
 
 
+def _ssh_client_ip():
+    sc = (os.environ.get("SSH_CONNECTION") or "").strip()
+    return sc.split()[0] if sc else ""
+
+
+def _spawn_fw_guard(token):
+    if not token:
+        return False
+    code = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+    try:
+        subprocess.Popen([sys.executable, code, "fw-guard", token],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return True
+    except Exception:
+        return False
+
+
+def cmd_fw(args=None):
+    """bk fw [status|on|off|confirm|allow PORT...|deny IP...]"""
+    from . import firewall
+    args = list(args or [])
+    sub = args[0] if args else "status"
+    rest = args[1:]
+
+    if sub in ("status", "show"):
+        st = firewall.status(_ssh_client_ip())
+        print("BKDashboard %s  防火墙接管（%s）" % (__version__,
+              "iptables" if st["supported"] else (st["reason"] or "不可用")))
+        print("  状态    : %s" % ("接管中" if st["enabled"] else "未接管"))
+        print("  面板端口: %s" % (st["panel_port"] or "-"))
+        print("  SSH 端口: %s" % (", ".join(str(x) for x in st["ssh_ports"]) or "-"))
+        print("  放行端口: %s" % (", ".join(str(x) for x in st["allow_ports"]) or "（空）"))
+        print("  封禁 IP : %s" % (", ".join(st["deny_ips"]) or "（空）"))
+        for k in ("v4", "v6"):
+            if k in st["rules"]:
+                print("  %s 规则 : %d 条，INPUT %s" % (k, len(st["rules"][k]),
+                                                   "已挂载" if st["jump"].get(k) == 0 else "未挂载"))
+        if st["pending"]:
+            print("  验证中  : %d 秒后如未确认将自动解除" % st["pending"]["left"])
+        if st["last"].get("reason") == "panel_start":
+            print("  注意    : 面板重启已自动解除上次接管，重新启用请执行 bk fw on")
+        for w in st["warnings"]:
+            print("  ! %s" % w)
+        print("  自救    : bk fw off（只删本面板的规则链，不动系统默认策略）")
+        return
+
+    if sub in ("off", "revert", "stop"):
+        r = firewall.disable("cli")
+        print(r["message"])
+        return
+
+    if sub == "on":
+        st = firewall.read_state()
+        r = firewall.apply(allow_ports=st["allow_ports"], deny_ips=st["deny_ips"],
+                           operator_ip=_ssh_client_ip(), source="cli")
+        if not r.get("ok"):
+            print("接管失败：%s" % r.get("error"))
+            return
+        p = r.get("pending") or {}
+        _spawn_fw_guard(p.get("id") or "")
+        print("接管已生效。面板端口与 SSH 端口已放行，其他端口默认拒绝。")
+        print("%d 秒内执行  bk fw confirm  保留；否则自动解除。" % firewall.CLI_WINDOW)
+        print("立即解除： bk fw off")
+        return
+
+    if sub == "confirm":
+        r = firewall.confirm("cli")
+        print(r.get("message"))
+        return
+
+    if sub in ("allow", "port", "deny"):
+        if not rest:
+            print("用法: bk fw allow 80 443    bk fw deny 1.2.3.4")
+            return
+        st = firewall.read_state()
+        if sub == "deny":
+            r = firewall.save_lists(allow_ports=st["allow_ports"], deny_ips=rest,
+                                    operator_ip=_ssh_client_ip())
+        else:
+            r = firewall.save_lists(allow_ports=rest, deny_ips=st["deny_ips"],
+                                    operator_ip=_ssh_client_ip())
+        if not r.get("ok"):
+            print("保存失败：%s" % r.get("error"))
+            return
+        print("已保存。%s" % ("接管中：重新启用一次（bk fw on）后生效。"
+                              if st["enabled"] else "下次接管时生效。"))
+        return
+
+    print("未知子命令：%s" % sub)
+    print("用法: bk fw [status|on|off|confirm|allow PORT...|deny IP...]")
+
+
 def cmd_logs(args=None):
     n = args[0] if args else "80"
     if shutil.which("journalctl"):
@@ -492,7 +585,7 @@ def cmd_help(args=None):
   user [NAME]         修改登录用户名
   port [N]            修改面板端口
   entry [X]           修改安全入口（留空随机）
-  fw                  重新放行面板端口（v4+v6）
+  fw                  防火墙接管：status|on|off|confirm|allow|deny（防锁死）
   update [--feed URL] 检查并更新（保留数据）
   logs [N]            查看服务日志
   info                路径与安装信息
@@ -520,6 +613,8 @@ MENU = [
     ("安装信息", cmd_info),
     ("地区访问限制（查看/设置）", cmd_geo, ["status"]),
     ("清除地区访问限制", cmd_geo, ["clear"]),
+    ("防火墙接管（状态/启用）", cmd_fw, ["status"]),
+    ("解除防火墙接管（自救）", cmd_fw, ["off"]),
     ("卸载", cmd_uninstall),
 ]
 
@@ -575,7 +670,7 @@ def main(argv):
         "status": cmd_status, "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
         "url": cmd_set_url, "passwd": cmd_passwd, "user": cmd_user, "port": cmd_port, "entry": cmd_entry,
         "update": cmd_update, "logs": cmd_logs, "info": cmd_info,
-        "uninstall": cmd_uninstall, "geo": cmd_geo,
+        "uninstall": cmd_uninstall, "geo": cmd_geo, "fw": cmd_fw,
         "help": cmd_help, "-h": cmd_help, "--help": cmd_help,
     }
     db.migrate()

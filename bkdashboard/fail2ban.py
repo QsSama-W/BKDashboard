@@ -205,8 +205,9 @@ def restart():
 
 def ensure_ssh_jail():
     """Make sure an sshd jail is enabled and bans the ports sshd actually uses.
-    With the firewall component gone (2.0.24) this is the panel's only intrusion
-    defense; a jail that only covers 22 lets a moved SSH port through untouched."""
+    fail2ban is the panel's own intrusion defense - the firewall takeover only
+    decides which ports are reachable - and a jail that only covers 22 lets a
+    moved SSH port through untouched."""
     from . import sshaudit
     if not installed():
         return {"ok": False, "message": "fail2ban 未安装"}

@@ -1,8 +1,8 @@
 {
-  "version": "2.0.28",
-  "date": "2026-12-06T13:30:46Z",
-  "url": "https://raw.githubusercontent.com/QsSama-W/BKDashboard/main/dist/bkdashboard-2.0.28.tar.gz",
-  "sha256": "186f7a1eec32cebaef79f7963a0d5dee8e333f440deab0567b8395ae936ff82f",
-  "size": 219508,
-  "notes": "2.0.28: 新增关于页（GitHub README Markdown 预览、页脚并入）；Fail2ban 按 sshd 实际端口封禁并显示监听/IPv6 状态；诊断加 fail2ban 版本与防火墙规则；SSH 页显示监听地址；插件仓库列表改为模态框；移除页脚"
+  "version": "2.2.0",
+  "date": "2026-12-15T17:57:43Z",
+  "url": "https://raw.githubusercontent.com/QsSama-W/BKDashboard/main/dist/bkdashboard-2.2.0.tar.gz",
+  "sha256": "8985430f60cc1c61adbe844357aba6e8a2cddd5c42ea02c77296681acff05661",
+  "size": 238908,
+  "notes": "2.2.0：防火墙接管（自建 BKFW 链 / 新连接验证 / 30 秒自动回退 / 面板重启 fail-open / bk fw 自救）"
 }

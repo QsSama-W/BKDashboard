@@ -16,7 +16,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import __version__, auth, conf, db
+from . import __version__, auth, conf, db, firewall
 
 ROUTES = []
 STATIC_CACHE = {}
@@ -187,6 +187,15 @@ class Handler(BaseHTTPRequestHandler):
     keepalive_timeout = 300
     ws_active = False
 
+    def setup(self):
+        # One record per accepted TCP connection: the firewall takeover only
+        # trusts a connection that was opened after its rules went live.
+        super().setup()
+        try:
+            firewall.note_accept(self.client_address[0], self.client_address[1])
+        except Exception:
+            pass
+
     # ---------- misc ----------
     def client_ip(self):
         ip = self.client_address[0]
@@ -216,7 +225,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(r.status)
             self.send_header("Content-Type", r.ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Keep-Alive", "timeout=%d" % self.keepalive_timeout)
+            # While a firewall takeover waits for proof of a NEW connection,
+            # every response closes its socket.  An idle keep-alive socket would
+            # otherwise let a blocked panel port look perfectly healthy.
+            close_now = False
+            try:
+                close_now = firewall.should_close(self.client_ip())
+            except Exception:
+                close_now = False
+            if close_now:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            else:
+                self.send_header("Keep-Alive", "timeout=%d" % self.keepalive_timeout)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "same-origin")
             extra = {k.lower() for k in (r.headers or {})}
@@ -347,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 write_error_log("route-miss %s %s routes=%d" % (method, req_path, len(ROUTES)))
                 return self.send_resp(err("接口不存在", 404))
             r, m = matched
+            sess = None
             if r["auth"]:
                 idle = self.headers.get("X-BK-Idle") == "1"
                 sess = self.session if opened else auth.touch(sid, activity=not idle)
@@ -354,6 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                     Ctx(self, {}).drain()
                     return self.send_resp(err("未登录或会话已超时", 401, login=True))
                 self.session = sess
+                try:
+                    firewall.note_request(
+                        self.client_ip(), self.client_address[1], authed=True,
+                        sid=(self.session or {}).get("sid", ""),
+                        peer_ip=self.client_address[0])
+                except Exception:
+                    pass
             if method == "POST" and r["hdr"]:
                 if self.headers.get("X-BK") != "1":
                     Ctx(self, {}).drain()

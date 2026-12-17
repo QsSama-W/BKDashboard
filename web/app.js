@@ -263,7 +263,8 @@
     refresh: "M21 12a9 9 0 11-3-6.7M21 3v6h-6",
     upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
     plug: "M9 3v5M15 3v5M6 8h12v4a6 6 0 01-12 0zM12 18v3",
-    info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v6M12 7.5v.01"
+    info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v6M12 7.5v.01",
+    close: "M6 6l12 12M18 6l-12 12"
   };
   function icon(name, cls) {
     return '<svg class="' + (cls || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
@@ -274,7 +275,7 @@
   var NAV = [
     ["运行", [["dashboard", "概览", "dash"], ["monitor", "监控", "pulse"], ["procs", "进程", "list"], ["net", "网络", "globe"]]],
     ["运维", [["files", "文件", "folder"], ["cron", "计划任务", "clock"], ["logs", "日志", "doc"], ["ssh", "SSH 记录", "key"]]],
-    ["安全", [["f2b", "Fail2ban", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
+    ["安全", [["fw", "防火墙", "shield"], ["f2b", "Fail2ban", "ban"], ["geo", "地区限制", "globe"], ["term", "终端", "term"]]],
     ["系统", [["mods", "插件", "plug"], ["settings", "设置", "gear"], ["about", "关于", "info"]]]
   ];
 
@@ -361,7 +362,7 @@
      into the earliest free slot, so a short card never leaves a hole under it
      (which is what a fixed-row CSS grid does). Column count comes from the
      --cols custom property of the container, so breakpoints stay in CSS. */
-  var MS_GAP = 12, msRaf = 0;
+  var MS_GAP = 14, msRaf = 0;
 
   function msCols(el) {
     var v = (getComputedStyle(el).getPropertyValue("--cols") || "").trim();
@@ -438,6 +439,24 @@
     return ((io && io.devs) || []).reduce(function (s, d) { return s + (d[key] || 0); }, 0);
   }
 
+  function gaugeColor(v) {
+    return v > 90 ? "var(--danger)" : v > 75 ? "var(--warn)" : "var(--primary)";
+  }
+
+  /* One stat card: label + context on top, hero number with a 270 degree gauge
+     on the right, one full-width detail line under the rule. */
+  function statCard(o) {
+    var ratio = (o.ratio == null || isNaN(o.ratio)) ? null : Math.max(0, Math.min(100, o.ratio));
+    return '<div class="card stat">' +
+      '<div class="stat-head"><span class="stat-label">' + esc(o.label) + '</span>' +
+        '<span class="stat-aux">' + esc(o.aux) + "</span></div>" +
+      '<div class="stat-main"><div class="stat-value">' + esc(o.value) + "</div>" +
+        (ratio == null ? "" : '<span class="gauge" style="--pct:' + num(ratio, 1) +
+          ";--bar-color:" + gaugeColor(ratio) + '"></span>') +
+      "</div>" +
+      '<div class="stat-detail">' + esc(o.detail) + "</div></div>";
+  }
+
   function drawDashboard(d) {
     var c = d.cpu, m = d.mem, disks = d.disks || [], net = d.net, io = d.io, host = d.host;
     $("#page-sub").textContent = host.hostname + " · " + host.os + " · 内核 " + host.kernel + " · 运行 " + uptime(host.uptime);
@@ -454,19 +473,35 @@
         return '<span title="' + num(v, 1) + '%"><i style="height:' + Math.max(6, Math.min(100, v)) + '%"></i></span>';
       }).join("") + "</div>";
     }
-    var cards = [
-      ["CPU", pct(c.percent), c.count + " 核 · 负载 " + num(c.load[0], 2), c.percent, ""],
-      ["内存", pct(m.percent), bytes(m.used) + " / " + bytes(m.total), m.percent, m.swap_total ? "交换 " + bytes(m.swap_used) + " / " + bytes(m.swap_total) : "无交换"],
-      ["磁盘", disks.length ? pct(disks[0].percent) : "-", disks.length ? bytes(disks[0].used) + " / " + bytes(disks[0].total) : "-", disks.length ? disks[0].percent : 0, disks.length ? disks[0].mount : ""],
-      ["网络", rate(net.rx_rate), "↑ " + rate(net.tx_rate), null, "累计 ↓" + bytes(net.rx_total) + " ↑" + bytes(net.tx_total)],
-      ["磁盘 IO", rate(io.r_rate), "写 " + rate(io.w_rate), null, "读/写"],
-      ["BKDashboard", bytes(d.panel.rss), "v" + d.panel.version + " · " + uptime(d.panel.uptime), null, "PID " + d.panel.pid]
-    ];
-    var cardsHtml = cards.map(function (x) {
-      var bar = x[3] != null ? '<div class="bar ' + (x[3] > 90 ? "bad" : x[3] > 75 ? "warn" : "") + '"><i style="width:' + Math.min(100, x[3]) + '%"></i></div>' : "";
-      return '<div class="card stat"><div class="label"><span>' + x[0] + '</span><span>' + esc(x[4] || "") + "</span></div>" +
-        '<div class="v">' + x[1] + "</div>" + bar + '<div class="dim" style="margin-top:8px;font-size:11.5px">' + esc(x[2]) + "</div></div>";
-    }).join("");
+    var first = disks[0];
+    var cardsHtml = [
+      statCard({
+        label: "CPU", aux: c.count + " 核", value: pct(c.percent), ratio: c.percent,
+        detail: "负载 " + num(c.load[0], 2) + " / " + num(c.load[1], 2) + " / " + num(c.load[2], 2)
+      }),
+      statCard({
+        label: "内存", aux: pct(m.percent) + " 已用", value: bytes(m.used), ratio: m.percent,
+        detail: bytes(m.used) + " / " + bytes(m.total) +
+          (m.swap_total ? " · 交换 " + bytes(m.swap_used) + " / " + bytes(m.swap_total) : " · 无交换")
+      }),
+      statCard({
+        label: "磁盘", aux: first ? first.mount : "无挂载", value: first ? bytes(first.used) : "-",
+        ratio: first ? first.percent : null,
+        detail: first ? pct(first.percent) + " 已用 · 容量 " + bytes(first.total) + " · " + first.fstype : "未读取到磁盘"
+      }),
+      statCard({
+        label: "网络", aux: "下行", value: rate(net.rx_rate),
+        detail: "上行 " + rate(net.tx_rate) + " · 累计 下行 " + bytes(net.rx_total) + " · 上行 " + bytes(net.tx_total)
+      }),
+      statCard({
+        label: "磁盘 IO", aux: "读取", value: rate(io.r_rate),
+        detail: "写入 " + rate(io.w_rate) + " · 累计 读 " + bytes(ioTotal(io, "r")) + " · 写 " + bytes(ioTotal(io, "w"))
+      }),
+      statCard({
+        label: "面板", aux: "PID " + d.panel.pid, value: bytes(d.panel.rss),
+        detail: "v" + d.panel.version + " · 已运行 " + uptime(d.panel.uptime)
+      })
+    ].join("");
 
     var diskRows = disks.map(function (k) {
       return "<tr><td class='mono'>" + esc(k.mount) + "</td><td class='dim'>" + esc(k.fstype) + "</td><td class='right num nowrap'>" +
@@ -480,23 +515,23 @@
     }).join("") || "<tr><td colspan='4' class='empty'>暂无记录</td></tr>";
 
     return '<div class="grid g-3 no-ms">' + cardsHtml + "</div>" +
-      '<div class="grid g-2 no-ms" style="margin-top:12px">' +
+      '<div class="grid g-2" style="margin-top:14px">' +
         '<div class="card"><h3>CPU 核心</h3>' + cores +
-          '<dl class="kv" style="font-size:12px;margin-top:12px">' +
-            "<dt>型号</dt><dd class='mono' style='font-size:11.5px'>" + esc(c.model || "-") + "</dd>" +
+          '<dl class="kv" style="margin-top:14px">' +
+            "<dt>型号</dt><dd class='mono'>" + esc(c.model || "-") + "</dd>" +
             "<dt>核心数</dt><dd>" + num(c.count, 0) + "</dd>" +
             "<dt>负载</dt><dd class='mono'>" + num(c.load[0], 2) + " / " + num(c.load[1], 2) + " / " + num(c.load[2], 2) + " <span class='dim'>（1 / 5 / 15 分钟）</span></dd>" +
             "</dl></div>" +
-        '<div class="card flush"><div class="card-body"><h3 style="margin-bottom:8px">磁盘</h3><div class="tbl-wrap" style="max-height:180px"><table class="tbl">' +
+        '<div class="card flush"><div class="card-head"><h3>磁盘</h3></div><div class="tbl-wrap" style="max-height:200px"><table class="tbl">' +
           "<thead><tr><th>挂载点</th><th>类型</th><th class='right'>已用</th><th class='right'>占比</th></tr></thead><tbody>" +
           (diskRows || "<tr><td colspan='4' class='empty'>无数据</td></tr>") + "</tbody></table></div>" +
-          '<dl class="kv" style="font-size:12px;margin-top:12px">' +
+          '<div class="card-body"><dl class="kv">' +
             "<dt>读取</dt><dd class='mono'>" + rate(io.r_rate) + " <span class='dim'>累计 " + bytes(ioTotal(io, "r")) + "</span></dd>" +
             "<dt>写入</dt><dd class='mono'>" + rate(io.w_rate) + " <span class='dim'>累计 " + bytes(ioTotal(io, "w")) + "</span></dd>" +
-            "</dl></div></div>" +
-        '<div class="card"><h3>最近 SSH 登录</h3><div class="tbl-wrap" style="max-height:230px"><table class="tbl"><tbody>' +
+          "</dl></div></div>" +
+        '<div class="card flush"><div class="card-head"><h3>最近 SSH 登录</h3></div><div class="tbl-wrap" style="max-height:236px"><table class="tbl"><tbody>' +
           sshRows + "</tbody></table></div></div>" +
-        '<div class="card"><h3>系统</h3><dl class="kv" style="font-size:12px">' +
+        '<div class="card"><h3>系统</h3><dl class="kv">' +
           "<dt>主机名</dt><dd>" + esc(host.hostname) + "</dd>" +
           "<dt>系统</dt><dd>" + esc(host.os) + "</dd>" +
           "<dt>内核 / 架构</dt><dd>" + esc(host.kernel) + " / " + esc(host.arch) + "</dd>" +
@@ -568,12 +603,12 @@
   }
   function chartsInner(rows, live) {
     if (!rows || !rows.length) return '<div class="empty">' + (live ? "正在采样…" : "暂无采样数据，约 1 分钟后生成") + "</div>";
-    return '<div class="card"><h3>CPU</h3>' + chartSVG(rows, [{ key: "cpu", color: "var(--accent)", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
-      '<div class="card"><h3>内存</h3>' + chartSVG(rows, [{ key: "mem", color: "#8b5cf6", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
-      '<div class="card"><h3>网络</h3>' + chartSVG(rows, [{ key: "net_rx", color: "#0ea5e9", label: "入" }, { key: "net_tx", color: "#f59e0b", label: "出" }], { fmt: rate }) + "</div>" +
-      '<div class="card"><h3>磁盘 IO</h3>' + chartSVG(rows, [{ key: "io_r", color: "#10b981", label: "读" }, { key: "io_w", color: "#ef4444", label: "写" }], { fmt: rate }) + "</div>" +
-      '<div class="card"><h3>负载</h3>' + chartSVG(rows, [{ key: "load1", color: "var(--dim)", label: "1 分钟" }], { fmt: function (v) { return num(v, 2); } }) + "</div>" +
-      '<div class="card"><h3>磁盘占用</h3>' + chartSVG(rows, [{ key: "disk_pct", color: "#64748b", label: "根分区" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>";
+    return '<div class="card"><h3>CPU</h3>' + chartSVG(rows, [{ key: "cpu", color: "var(--series-1)", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
+      '<div class="card"><h3>内存</h3>' + chartSVG(rows, [{ key: "mem", color: "var(--series-2)", label: "使用率" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>" +
+      '<div class="card"><h3>网络</h3>' + chartSVG(rows, [{ key: "net_rx", color: "var(--series-3)", label: "入" }, { key: "net_tx", color: "var(--series-4)", label: "出" }], { fmt: rate }) + "</div>" +
+      '<div class="card"><h3>磁盘 IO</h3>' + chartSVG(rows, [{ key: "io_r", color: "var(--series-5)", label: "读" }, { key: "io_w", color: "var(--series-6)", label: "写" }], { fmt: rate }) + "</div>" +
+      '<div class="card"><h3>负载</h3>' + chartSVG(rows, [{ key: "load1", color: "var(--series-7)", label: "1 分钟" }], { fmt: function (v) { return num(v, 2); } }) + "</div>" +
+      '<div class="card"><h3>磁盘占用</h3>' + chartSVG(rows, [{ key: "disk_pct", color: "var(--series-3)", label: "根分区" }], { max: 100, unit: "%", fmt: function (v) { return num(v, 0) + "%"; } }) + "</div>";
   }
 
   PAGES.procs = {
@@ -1262,6 +1297,243 @@
     };
   }
 
+  /* ---------------- firewall ---------------- */
+  function fwStateWord(d) {
+    return d.pending ? "验证中" : d.enabled ? "接管中" : "未接管";
+  }
+
+  function fwStatusHtml(d) {
+    var detail = d.pending ? "新连接通过后自动确认"
+      : d.enabled ? "自 " + dt(d.active_since) + " 起"
+      : (d.last && d.last.reason === "panel_start") ? "面板重启时已自动解除"
+      : "当前没有写入任何规则";
+    var policy = ["v4 " + ((d.policy || {}).v4 || "-")];
+    if (d.ipv6) policy.push("v6 " + ((d.policy || {}).v6 || "-"));
+    var ssh = (d.ssh_ports || []).join(" ") || "-";
+    return '<div class="grid g-4 no-ms">' +
+      statCard({ label: "接管", aux: d.supported ? "iptables" : "不可用",
+                 value: fwStateWord(d), detail: detail }) +
+      statCard({ label: "面板端口", aux: d.ipv6 ? "v4 + v6" : "v4",
+                 value: String(d.panel_port || "-"),
+                 detail: "INPUT 策略 " + policy.join(" · ") }) +
+      statCard({ label: "SSH 端口", aux: "自动检测", value: ssh,
+                 detail: (d.ssh_ports || []).length ? "接管时始终放行" : "未检测到，拒绝接管" }) +
+      statCard({ label: "放行端口", aux: "TCP + UDP",
+                 value: String((d.allow_ports || []).length),
+                 detail: (d.deny_ips || []).length + " 个地址被拒绝" }) +
+      "</div>";
+  }
+
+  function fwBanner(d) {
+    var h = "";
+    if (d.pending) {
+      var what = d.pending.source === "cli"
+        ? "命令行接管等待 <b>bk fw confirm</b>：" + (d.pending.left || 0) + " 秒后自动解除"
+        : "规则已写入，正在验证新连接：<b id=\"fw-left\">" + (d.pending.left || 0) +
+          "</b> 秒内没有确认就自动解除";
+      h += '<div class="warn-box"><span>' + what + "</span>" +
+        '<span class="spacer"></span><button class="btn sm" data-fw-act="off">立即解除</button></div>';
+    }
+    (d.warnings || []).forEach(function (w) {
+      h += '<div class="warn-box"><span>' + esc(w) + "</span></div>";
+    });
+    return h;
+  }
+
+  function fwActionsHtml(d) {
+    if (!d.supported) return "";
+    if (d.enabled || d.pending) {
+      return '<button class="btn primary" data-fw-act="arm">保存并重新验证</button>' +
+        '<button class="btn danger" data-fw-act="off">解除接管</button>';
+    }
+    return '<button class="btn" data-fw-act="save">保存规则</button>' +
+      '<button class="btn primary" data-fw-act="arm">启用接管</button>';
+  }
+
+  function fwDiagHtml(d) {
+    var jump = Object.keys(d.jump || {}).map(function (k) {
+      return k + (d.jump[k] === 0 ? " 已挂载" : " 未挂载");
+    }).join(" · ") || "-";
+    var pol = ["v4 " + ((d.policy || {}).v4 || "-")];
+    if (d.ipv6) pol.push("v6 " + ((d.policy || {}).v6 || "-"));
+    var last = d.last || {};
+    var lastText = last.ts ? esc(last.event || "-") +
+      (last.reason ? " · " + esc(last.reason) : "") + " · " + dt(last.ts) : "-";
+    return '<div class="card" id="fw-diag"><h3>诊断</h3><dl class="kv">' +
+      "<dt>后端</dt><dd>" + (d.supported ? "iptables" : esc(d.reason || "不可用")) + "</dd>" +
+      "<dt>IPv6</dt><dd>" + (d.ipv6
+        ? "全局地址 · " + (d.v6 ? "ip6tables 就绪" : "缺少 ip6tables") : "未启用") + "</dd>" +
+      '<dt>INPUT 策略</dt><dd class="mono">' + esc(pol.join(" · ")) + "</dd>" +
+      "<dt>规则链</dt><dd>" + esc(jump) + "</dd>" +
+      "<dt>最近</dt><dd style='font-size:11px'>" + lastText + "</dd>" +
+      "</dl><div class='fw-escape'>SSH 自救：<code class='mono'>bk fw off</code></div></div>";
+  }
+
+  function fwRulesHtml(d) {
+    var text = "";
+    ["v4", "v6"].forEach(function (k) {
+      var lines = (d.rules || {})[k];
+      if (lines == null) return;
+      text += (text ? "\n" : "") + "## " + k + "\n" + (lines.length ? lines.join("\n") : "(未挂载)");
+    });
+    return '<div class="card flush" id="fw-rules"><div class="card-head"><h3>规则链 BKFW</h3></div>' +
+      '<div class="card-body"><pre class="log fw-rules">' + esc(text || "(未挂载)") + "</pre></div></div>";
+  }
+
+  function fwChip(p) {
+    return '<span class="chip mono picked">' + p +
+      '<button class="chip-x" data-fw-del="' + p + '" title="移除">×</button></span>';
+  }
+
+  function fwForm(d) {
+    var ssh = (d.ssh_ports || []).join(" · ") || "-";
+    var ports = (d.allow_ports || []).map(fwChip).join("");
+    return '<div class="grid fw-main no-ms">' +
+      '<div class="card"><h3>接管</h3>' +
+        '<div class="fw-fixed">' +
+          '<span class="chip ok">面板 ' + (d.panel_port || "-") + "</span>" +
+          '<span class="chip ok">SSH ' + esc(ssh) + "</span>" +
+        "</div>" +
+        '<h3 class="sub">放行端口</h3>' +
+        '<div class="pill-row" id="fw-ports">' + (ports || '<span class="dim">仅面板与 SSH</span>') + "</div>" +
+        '<div class="field-inline fw-add"><input id="fw-pnew" placeholder="80 / 443 / 8443" inputmode="numeric">' +
+          '<button class="btn sm" data-fw-act="add">添加</button></div>' +
+        '<h3 class="sub">封禁 IP</h3>' +
+        '<textarea id="fw-deny" rows="4" placeholder="1.2.3.4 或 10.0.0.0/8，每行一个">' +
+          esc((d.deny_ips || []).join("\n")) + "</textarea>" +
+        '<div class="form-actions" id="fw-actions">' + fwActionsHtml(d) + "</div>" +
+      "</div>" +
+      '<div class="stack">' + fwDiagHtml(d) + fwRulesHtml(d) + "</div>" +
+    "</div>";
+  }
+
+  function fwUnsupported(d) {
+    return '<div class="card"><h3>不可用</h3>' +
+      '<p class="fw-reason">' + esc(d.reason || "当前环境不支持") + "</p>" +
+      (d.suggest ? '<pre class="fw-code">' + esc(d.suggest) + "</pre>" : "") +
+      '<div class="fw-escape">终端自救：<code class="mono">bk fw off</code></div></div>';
+  }
+
+  function fwHtml(d) {
+    $("#page-sub").textContent = d.supported
+      ? "iptables · 面板端口 " + (d.panel_port || "-") +
+        " · SSH " + ((d.ssh_ports || []).join(", ") || "-")
+      : (d.reason || "防火墙不可用");
+    return '<div id="fw-root"><div id="fw-status">' + fwStatusHtml(d) + fwBanner(d) + "</div>" +
+      (d.supported ? fwForm(d) : fwUnsupported(d)) + "</div>";
+  }
+
+  function fwPaintPorts() {
+    var box = $("#fw-ports");
+    if (!box) return;
+    box.innerHTML = (state.fwPorts || []).map(fwChip).join("") ||
+      '<span class="dim">仅面板与 SSH</span>';
+  }
+
+  function fwAddPorts() {
+    var inp = $("#fw-pnew");
+    if (!inp) return;
+    var parts = (inp.value || "").split(/[,，\s]+/).filter(Boolean);
+    var added = 0;
+    parts.forEach(function (x) {
+      var n = parseInt(x, 10);
+      if (!isNaN(n) && n >= 1 && n <= 65535 && (state.fwPorts || []).indexOf(n) < 0) {
+        state.fwPorts.push(n);
+        added++;
+      }
+    });
+    if (!added) { toast("请输入 1-65535 的端口", true); return; }
+    state.fwPorts.sort(function (a, b) { return a - b; });
+    inp.value = "";
+    fwPaintPorts();
+  }
+
+  function fwPayload() {
+    var deny = ($("#fw-deny") || {}).value || "";
+    return {
+      allow_ports: (state.fwPorts || []).slice(),
+      deny_ips: deny.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean)
+    };
+  }
+
+  var fwBusy = false;
+  function fwSave(tok, arm) {
+    if (fwBusy) return;
+    var b = fwPayload();
+    var path = arm ? "fw/on" : "fw/save";
+    fwBusy = true;
+    api(path, { method: "POST", body: b }).then(function (r) {
+      fwBusy = false;
+      toast(arm ? (r.pending ? "规则已生效，正在验证连接" : "接管已启用") : "规则已保存");
+      setPage("fw");
+    }).catch(function (e) {
+      fwBusy = false;
+      fail(e);
+    });
+  }
+
+  function fwOff(tok) {
+    confirmBox("解除接管？面板与 SSH 端口会保留，所有规则从本面板的链里移除。", function () {
+      api("fw/off", { method: "POST", body: {} }).then(function () {
+        toast("接管已解除");
+        setPage("fw");
+      }).catch(fail);
+    }, true);
+  }
+
+  function fwEvents() {
+    var root = $("#fw-root");
+    if (!root) return;
+    root.onclick = function (e) {
+      var del = e.target.closest("[data-fw-del]");
+      if (del) {
+        var p = parseInt(del.getAttribute("data-fw-del"), 10);
+        state.fwPorts = (state.fwPorts || []).filter(function (x) { return x !== p; });
+        fwPaintPorts();
+        return;
+      }
+      var act = e.target.closest("[data-fw-act]");
+      if (!act) return;
+      var a = act.getAttribute("data-fw-act");
+      if (a === "add") return fwAddPorts();
+      if (a === "save") return fwSave(state.token, false);
+      if (a === "arm") return fwSave(state.token, true);
+      if (a === "off") return fwOff(state.token);
+    };
+    var inp = $("#fw-pnew");
+    if (inp) inp.onkeydown = function (e) {
+      if (e.key === "Enter") { e.preventDefault(); fwAddPorts(); }
+    };
+  }
+
+  PAGES.fw = {
+    title: "防火墙",
+    timer: 2000,
+    render: function () {
+      return api("fw").then(function (d) {
+        state.fw = d;
+        state.fwPorts = (d.allow_ports || []).slice();
+        return fwHtml(d);
+      });
+    },
+    after: fwEvents,
+    refresh: function (tok) {
+      if (document.hidden || state.page !== "fw") return;
+      api("fw", { idle: true }).then(function (d) {
+        if (tok !== state.token || state.page !== "fw") return;
+        state.fw = d;
+        var s = $("#fw-status");
+        if (s) s.innerHTML = fwStatusHtml(d) + fwBanner(d);
+        var a = $("#fw-actions");
+        if (a) a.innerHTML = fwActionsHtml(d);
+        var dg = $("#fw-diag");
+        if (dg) dg.outerHTML = fwDiagHtml(d);
+        var rl = $("#fw-rules");
+        if (rl) rl.outerHTML = fwRulesHtml(d);
+      }).catch(function () {});
+    }
+  };
+
   /* ---------------- fail2ban ---------------- */
   var f2bIps = {};                    // jail -> full ban list (thousands is normal)
 
@@ -1885,7 +2157,9 @@
           btn.onclick = function () {
             var warn = "更新会重启面板服务：\n\n" +
               (d.terminals ? "· 当前有 " + d.terminals + " 个终端会话，会被断开，里面正在跑的命令会被终止\n" : "") +
-              "· 所有登录会话失效，需要重新登录\n· data/ 与 modules/ 不受影响\n\n确认更新？";
+              "· 所有登录会话失效，需要重新登录\n" +
+              "· 防火墙接管会自动解除（面板重启 fail-open，需要重新启用）\n" +
+              "· data/ 与 modules/ 不受影响\n\n确认更新？";
             if (!confirm(warn)) return;
             btn.disabled = true; btn.textContent = "更新中…";
             api("update/run", { method: "POST", body: {} }).then(function (r) {
@@ -1902,7 +2176,7 @@
         }).catch(function (e) { out.textContent = e.message; });
       };
       $("#svc-restart").onclick = function () {
-        confirmBox("重启面板服务？当前会话可能短暂中断。", function () {
+        confirmBox("重启面板服务？当前会话可能短暂中断，防火墙接管会自动解除。", function () {
           api("service/restart", { method: "POST", body: {} }).then(function () { toast("正在重启…"); setTimeout(function () { location.reload(); }, 3500); }).catch(fail);
         });
       };
@@ -1958,7 +2232,7 @@
         i++;
         while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
         i++;
-        out.push("<pre class='log md-code'>" + (lang ? "<span class='md-lang'>" + esc(lang) + "</span>" : "") +
+        out.push("<pre class='md-code'>" + (lang ? "<span class='md-lang'>" + esc(lang) + "</span>" : "") +
           esc(buf.join("\n")) + "</pre>");
         continue;
       }
@@ -2022,8 +2296,9 @@
           '<span class="sep">|</span>' +
           '<a href="' + esc(d.profile) + '" target="_blank" rel="noopener noreferrer">QsSama-W</a></div>' +
           '<div class="dim" style="font-size:12px;margin-top:6px">版本 ' + esc(d.version) + " · " + esc(src) + "</div></div>" +
-          '<div class="card md" style="margin-top:12px">' +
-          (d.readme ? mdToHtml(d.readme) : '<div class="empty">README 读取失败，请检查网络后刷新</div>') +
+          '<div class="card md" style="margin-top:14px">' +
+          (d.readme ? mdToHtml(String(d.readme).replace(/^\s*#\s+[^\n]*\n/, ""))
+                    : '<div class="empty">README 读取失败，请检查网络后刷新</div>') +
           "</div>";
       });
     }
@@ -2160,6 +2435,7 @@
   };
   $("#logout-btn").innerHTML = icon("out");
   $("#logout-btn").title = "退出登录";
+  $("#modal-close").innerHTML = icon("close");
   applyTheme(localStorage.getItem("bk-theme") || "auto");
 
   $("#modal-close").onclick = closeModal;
